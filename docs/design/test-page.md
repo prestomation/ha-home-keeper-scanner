@@ -12,8 +12,9 @@ needs no Home Assistant. It shows 8 steps, keeps the results, and makes a report
   have no code that opens one with data. `run.mjs` proves that the server gets no request.
 - **The same code.** The page uses `web/src/` as a companion does. Only the companion is a small
   one, in `companion.ts`.
-- **A report to paste.** It has each result, the times of the readings, the titles, each problem
-  of the text reader, the phone and the browser. It has no picture. It stays in the browser until the user copies or deletes it.
+- **A report to paste.** It has each result, the times of the readings, the titles, each problem of
+  the text reader, the phone and the browser. It has no picture. It stays in the browser until the
+  user deletes it.
 - **A stop of the page shows.** A phone can stop a page that uses much memory. The page saves the
   results after each reading, and the report says how many times the page stopped.
 
