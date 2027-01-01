@@ -10,7 +10,7 @@ import pytest
 
 PACKAGE = Path(__file__).resolve().parents[2] / "scanner_kit"
 #: The only modules that use Home Assistant.
-OUTSIDE = {"ai.py", "checked_store.py"}
+OUTSIDE = {"ai.py", "checked_store.py", "files.py"}
 #: Modules that read a clock, make an id or touch the outside.
 FORBIDDEN = {
     *("time", "datetime", "uuid", "secrets", "random", "os", "pathlib", "socket"),

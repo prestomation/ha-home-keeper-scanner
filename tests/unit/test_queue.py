@@ -631,3 +631,39 @@ def test_a_row_waits_while_the_user_takes_the_back() -> None:
     assert q.next_start(q.add_photo(queue, "a", BACK, "", PICTURES, 6), 6) == 0
     ready = q.answer(sent(row()), "r1", {"title": "Heat"}, 20)
     assert q.wait_for_back(ready, "a", True, 21) == ready
+
+
+def test_a_typed_title() -> None:
+    fields = {"title": "Haet", "titles": ["Pacino"], "year": 1995, "certainty": 0.4}
+    queue = filled(row(), row("b"))
+    # A row that waits has a result now, so it does not go to the AI.
+    queue = q.type_title(queue, "a", "Heat", 5)
+    got = q.find(queue, "a")
+    assert (got.state, got.shown, got.changed) == (q.READY, 0, 5)
+    assert got.reading == q.Reading(
+        by="", at=5, fields={"title": "Heat", "certainty": 1}
+    )
+    queue, sent_row = q.start(queue, "r1", 6)
+    assert sent_row is not None
+    assert sent_row.id == "b"
+    # An open request stays open, and the other fields of a reading stay.
+    queue = q.type_title(queue, "b", "Heat", 7)
+    assert q.find(queue, "b").request is not None
+    queue = q.answer(queue, "r1", fields, 8)
+    queue = q.show(queue, "b", 1, 9)
+    queue = q.type_title(queue, "b", "Heat", 10)
+    reading = q.find(queue, "b").reading
+    assert reading is not None
+    assert (reading.by, reading.name) == (q.BY_AI, "Big model")
+    assert reading.fields == {"title": "Heat", "year": 1995, "certainty": 1}
+    assert q.problems(queue) == []
+    assert load(dump(queue)) == queue
+
+
+def test_a_typed_title_takes_the_note_away() -> None:
+    queue = q.fail(sent(row()), "r1", "scan_ai_failed", 11)
+    got = q.find(q.type_title(queue, "a", "Heat", 12), "a")
+    assert (got.state, got.note) == (q.READY, "")
+    busy = q.confirm(sent(row()), "a", "item", 12)
+    with refused("scan_gone"):
+        q.type_title(busy, "a", "Heat", 13)

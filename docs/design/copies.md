@@ -15,6 +15,8 @@ license and a manifest with the SHA-256 of each file. `kit.py update` puts a rel
 companion and writes `scanner.lock.json`. `kit.py check` compares the files with the lock file,
 and the CI of the companion runs it.
 
+A companion with no screens yet names only the folder `python` in its lock file.
+
 The Python files use relative imports, so the folder can have any name in the companion.
 
 ## Trade-offs

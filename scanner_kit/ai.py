@@ -1,6 +1,7 @@
 """Ask an AI entity of Home Assistant to fill in the form for a scanned item.
 
-This module and ``checked_store.py`` are the only ones that use Home Assistant.
+This module, ``checked_store.py`` and ``files.py`` are the only ones that use Home
+Assistant.
 
 The call goes through the service ``ai_task.generate_data`` with the context of the
 user. It gives the AI no tools of Home Assistant: it never sets ``llm_api``. An AI

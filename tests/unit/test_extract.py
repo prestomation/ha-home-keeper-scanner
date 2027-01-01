@@ -17,6 +17,7 @@ from scanner_kit.extract import (
     MAX_TITLE,
     MAX_YEAR,
     MIN_YEAR,
+    PHONE_CERTAINTY,
     PICTURE_TEXT,
     READER_TEXT,
     REQUIRED,
@@ -25,6 +26,7 @@ from scanner_kit.extract import (
     Kind,
     ScanError,
     clean,
+    from_phone,
     instructions,
     other_home,
     structure,
@@ -264,3 +266,34 @@ def test_an_item_of_another_companion() -> None:
         {},
     ):
         assert other_home(form, fields) == ""
+
+
+@pytest.mark.parametrize(
+    ("text", "title"),
+    [
+        ("THE NIGHT FERRY", "The Night Ferry"),
+        ("ROCKY II", "Rocky II"),
+        ("E.T.", "E.T."),
+        ("DON'T LOOK UP", "Don't Look Up"),
+        ("SPIDER-MAN 2", "Spider-Man 2"),
+        ("ÉTÉ 1917", "Été 1917"),
+        ("eXistenZ", "eXistenZ"),
+        ("千と千尋", "千と千尋"),
+    ],
+)
+def test_a_title_of_the_phone_gets_normal_letters(text: str, title: str) -> None:
+    fields = from_phone(SCAN_FORM, [text])
+    assert fields is not None
+    assert fields["title"] == title
+
+
+def test_the_reading_of_the_phone() -> None:
+    fields = from_phone(
+        SCAN_FORM, ["HEAT", "Heat", "--", "De Niro", "Pacino", "x", "y"]
+    )
+    assert fields is not None
+    assert fields["titles"] == ["De Niro", "Pacino", "x"]
+    assert fields["certainty"] == PHONE_CERTAINTY
+    assert (fields["kind"], fields["year"], fields["creator"]) == (None, None, "")
+    assert from_phone(SCAN_FORM, []) is None
+    assert from_phone(SCAN_FORM, ["--", "\u0000"]) is None

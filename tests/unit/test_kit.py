@@ -116,7 +116,7 @@ def test_update_refuses_a_release_with_a_missing_part(
             archive.writestr("python/a.py", "x")
             manifest = {"version": "9", "files": files}
             archive.writestr("manifest.json", json.dumps(manifest))
-        with pytest.raises(SystemExit, match="all parts"):
+        with pytest.raises(SystemExit, match="a part that the release"):
             kit.update(companion, bad)
     assert kit.check(companion) == []
 
@@ -154,3 +154,18 @@ def test_update_refuses_a_file_with_another_hash(
     with pytest.raises(SystemExit, match="is not the file that the release names"):
         kit.update(companion, bad)
     assert kit.check(companion) == []
+
+
+def test_a_companion_with_no_screens(tmp_path: Path, release: Path) -> None:
+    root = tmp_path / "small"
+    root.mkdir()
+    lock = root / kit.LOCK
+    lock.write_text(json.dumps({"folders": {"python": "x/scanner_kit"}}))
+    kit.update(root, release)
+    assert kit.check(root) == []
+    assert (root / "x/scanner_kit/queue.py").exists()
+    assert [p.name for p in root.iterdir() if p.is_dir()] == ["x"]
+    for folders in ({}, {"python": "x", "other": "y"}):
+        lock.write_text(json.dumps({"folders": folders}))
+        with pytest.raises(SystemExit, match="a part that the release"):
+            kit.update(root, release)

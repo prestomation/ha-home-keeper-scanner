@@ -106,6 +106,14 @@ class Scans(RuleBasedStateMachine):
             row = self.row(row_id)
             assert row is None or row.state == q.DONE
 
+    @rule(row_id=rows)
+    def type_title(self, row_id: str) -> None:
+        try:
+            self.queue = q.type_title(self.queue, row_id, "Typed", self.now)
+        except q.QueueError:
+            row = self.row(row_id)
+            assert row is None or row.state == q.DONE
+
     @rule(row_id=rows, pick=st.integers(0, 3))
     def look(self, row_id: str, pick: int) -> None:
         row = self.row(row_id)

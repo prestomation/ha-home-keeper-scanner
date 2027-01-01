@@ -16,7 +16,8 @@ Read [docs/design/core.md](docs/design/core.md) before you change a rule,
 - **Never push to `main`.** Use a branch and a PR. Squash merge, with each check green and an
   approval.
 - **The core is pure.** `scanner_kit/` imports only Python and itself. It reads no clock and makes
-  no id. Only `ai.py` and `checked_store.py` use Home Assistant.
+  no id. Only `ai.py`, `checked_store.py` and `files.py` use Home
+  Assistant.
   `tests/unit/test_pure.py` checks it.
 - **Nothing here knows a companion.** The kinds, the formats and the places come in as data.
 - **Nothing goes to an AI without the name of the reader on the screen.** The setting On this

@@ -53,6 +53,7 @@ def test_the_rows() -> None:
         "left": None,
         "hold": 0.0,
         "later": 0,
+        "choices": [],
     }
     assert (b["state"], b["request_id"], b["passed"]) == ("reading", "r2", 7)
     assert (b["fields"], b["certainty"], b["by"]) == ({}, 0, "")
@@ -79,3 +80,34 @@ def test_the_reader() -> None:
         "why": "",
     }
     assert view.reader(Choice(Reader(), "ai_gone", "ai_gone"))["why"] == "ai_gone"
+
+
+def test_the_choices_of_a_phone_reading() -> None:
+    def phone(**fields: object) -> q.Reading:
+        return q.Reading(by=q.BY_PHONE, at=1, fields=fields)
+
+    def one(item: q.Row) -> dict[str, object]:
+        queue = q.add(q.Queue(), item)
+        return view.rows(queue, FORM, 1)[0]
+
+    off = Reader()
+    both = (phone(title="Salt", titles=["Angelina", "Pepper"]),)
+    item = row("a", reader=off, readings=both)
+    got = one(item)
+    assert got["fields"] == {"title": "Salt"}
+    assert got["choices"] == [
+        {"id": "0", "title": "Salt", "sub": ""},
+        {"id": "1", "title": "Angelina", "sub": ""},
+        {"id": "2", "title": "Pepper", "sub": ""},
+    ]
+    shown = q.find(q.add(q.Queue(), item), "a")
+    assert view.chosen(shown, "2") == "Pepper"
+    assert view.chosen(shown, None) is None
+    assert view.chosen(shown, "3") is None
+    # There is nothing to choose, or the row is an item of the library.
+    assert (
+        one(row("b", reader=off, readings=(phone(title="Salt", titles=[]),)))["choices"]
+        == []
+    )
+    assert one(row("c", reader=off, readings=both, item_id="i"))["choices"] == []
+    assert one(row("d", reader=off))["choices"] == []

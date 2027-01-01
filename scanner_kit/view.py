@@ -32,6 +32,7 @@ def rows(queue: q.Queue, form: Form, now: float) -> list[dict[str, Any]]:
 def _row(queue: q.Queue, form: Form, row: q.Row, now: float) -> dict[str, Any]:
     reading = row.reading
     fields = dict(reading.fields) if reading else {}
+    fields.pop("titles", None)
     return {
         "id": row.id,
         "state": row.state,
@@ -48,7 +49,24 @@ def _row(queue: q.Queue, form: Form, row: q.Row, now: float) -> dict[str, Any]:
         "left": q.estimate(queue, row.id, now),
         "hold": q.held(row, now) if row.state == q.WAITING else 0.0,
         "later": len(row.readings) - 1 - row.shown if row.state == q.READY else 0,
+        "choices": [
+            {"id": str(i), "title": title, "sub": ""}
+            for i, title in enumerate(_titles(row))
+        ],
     }
+
+
+def _titles(row: q.Row) -> list[str]:
+    """The title and the other ones that the phone found, if there are others."""
+    fields = row.reading.fields if row.reading and row.item_id is None else {}
+    others = fields.get("titles") or []
+    return [str(fields["title"]), *map(str, others)] if others else []
+
+
+def chosen(row: q.Row, choice: str | None) -> str | None:
+    """The title of a choice that the screen showed, or None for the first one."""
+    names = {str(i): title for i, title in enumerate(_titles(row))}
+    return names.get(choice) if choice else None
 
 
 def _name(row: q.Row) -> str:

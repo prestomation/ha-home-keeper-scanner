@@ -35,6 +35,7 @@ entity if it can be used now. With the setting AI and no entity that can be used
 
 - 1 request is open at a time, because a model at home often handles only 1. A request still counts
   after the user deletes its row, because the AI still works on it (`Queue.open`).
+- A title that the user types is a new reading that is sure. The other fields stay.
 - The user can read a row on the phone while the AI works. The answer of the AI then comes as a
   second reading, and the screen does not change by itself. If the row still waits, a title from
   the phone takes it out of the line, and no title leaves it there.
@@ -65,6 +66,11 @@ fields of a limited size from the answer. An unknown kind is empty, so it never 
 score. A part such as "Vol. 2" joins the title near it. Lines join if they are near each other,
 have about the same size and read in the same direction. A title of 1 Latin letter ("M") is not
 found.
+
+**A reading of the phone.** `extract.from_phone` makes the fields from the titles. A title in capital
+letters gets normal ones. The phone cannot say how sure it is, so each of its readings has the same
+certainty, and comes before the sure ones in the summary. `view.rows` gives the other titles as the
+choices of the row, and `view.chosen` gives the title of the one that the user took.
 
 **Count a reading.** `frames.FrameGate` gives a text when 2 readings agree. Numbers must be the
 same, also as words, so "Season Two" counts after "Season One". "Aliens" after "Alien" looks like

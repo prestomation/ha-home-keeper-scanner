@@ -1,0 +1,204 @@
+"""The stored photos of the scans: the files, and the HTTP view to save and show them.
+
+The files are in a folder of their own in ``.storage``, so the backup of Home Assistant
+has them and no web address shows them without a login. The queue and the items have
+only the name of a file. :meth:`PhotoFiles.async_sweep` deletes the files that nothing
+names.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+import secrets
+import shutil
+import time
+from collections.abc import Callable, Collection
+from http import HTTPStatus
+from pathlib import Path
+
+from aiohttp import web
+from homeassistant.auth.models import User
+from homeassistant.components.http import KEY_HASS_USER, HomeAssistantView
+from homeassistant.core import HomeAssistant
+from PIL import Image, ImageOps
+
+from .photos import SIZES, fit
+
+#: The name of a file: the id of the photo, which the browser makes.
+NAME = re.compile(r"[0-9a-f]{32}\.jpg")
+#: The screens send about 0.1 MB. A script can send a larger photo.
+MAX_BYTES = 10 * 1024 * 1024
+MAX_PIXELS = 50_000_000
+#: What Pillow tells about a picture with no metadata.
+PLAIN = {"jfif", "jfif_version", "jfif_unit", "jfif_density", "dpi"}
+#: A photo that no row names after this time is from a scan that was not saved.
+KEEP_SECONDS = 24 * 60 * 60
+
+
+class BadPhoto(ValueError):
+    """The data is not a JPEG picture that the scanner accepts."""
+
+
+def checked(data: bytes, side: str) -> bytes:
+    """The JPEG picture to store, with no metadata and not larger than necessary.
+
+    This blocks, so run it in the executor.
+    """
+    try:
+        with Image.open(io.BytesIO(data), formats=("JPEG",)) as image:
+            if image.width * image.height > MAX_PIXELS:
+                raise BadPhoto
+            size = fit(image.width, image.height, side)
+            plain = image.mode == "RGB" and set(image.info) <= PLAIN
+            # This reads all of the picture, so a damaged one fails here.
+            image.load()
+            if plain and size == image.size:
+                return data
+            upright = ImageOps.exif_transpose(image).convert("RGB")
+            out = io.BytesIO()
+            small = upright.resize(fit(*upright.size, side))
+            # A new picture has no metadata, such as the place of the photo.
+            clean = Image.new("RGB", small.size)
+            clean.paste(small)
+            clean.save(out, "JPEG", quality=SIZES[side].quality)
+            return out.getvalue()
+    except (Image.DecompressionBombError, OSError, SyntaxError, ValueError) as err:
+        raise BadPhoto from err
+
+
+class PhotoFiles:
+    """The folder with the photos of 1 companion."""
+
+    def __init__(self, hass: HomeAssistant, folder: str) -> None:
+        self._hass = hass
+        self._folder = Path(hass.config.path(".storage", folder))
+
+    def path(self, file: str) -> Path | None:
+        """The path of a photo, or None for a name that is not correct."""
+        return self._folder / file if NAME.fullmatch(file) else None
+
+    async def async_save(self, file: str, side: str, data: bytes) -> None:
+        """Store a photo. The same name again is the same photo, so it stays."""
+        if (path := self.path(file)) is None or side not in SIZES:
+            raise BadPhoto
+
+        def save() -> None:
+            if path.exists():
+                return
+            photo = checked(data, side)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            new = path.with_suffix(f".{secrets.token_hex(4)}.tmp")
+            try:
+                new.write_bytes(photo)
+                new.replace(path)
+            finally:
+                new.unlink(missing_ok=True)
+
+        await self._hass.async_add_executor_job(save)
+
+    async def async_exists(self, file: str) -> bool:
+        """True if the photo is there."""
+        path = self.path(file)
+        return path is not None and await self._hass.async_add_executor_job(
+            path.is_file
+        )
+
+    async def async_delete(self, files: Collection[str]) -> None:
+        """Delete these photos."""
+        paths = [path for file in files if (path := self.path(file))]
+
+        def delete() -> None:
+            for path in paths:
+                path.unlink(missing_ok=True)
+
+        if paths:
+            await self._hass.async_add_executor_job(delete)
+
+    async def async_sweep(self, used: Collection[str]) -> None:
+        """Delete each old file that is not in ``used``.
+
+        A new file stays, because its row can come some seconds later.
+        """
+        limit = time.time() - KEEP_SECONDS
+
+        def sweep() -> None:
+            for path in self._folder.glob("*"):
+                if path.name not in used and path.stat().st_mtime < limit:
+                    path.unlink(missing_ok=True)
+
+        await self._hass.async_add_executor_job(sweep)
+
+    async def async_size(self, files: Collection[str]) -> tuple[int, int]:
+        """The number of these photos that are there, and their bytes."""
+        paths = [path for file in files if (path := self.path(file))]
+
+        def size() -> tuple[int, int]:
+            sizes = [path.stat().st_size for path in paths if path.is_file()]
+            return len(sizes), sum(sizes)
+
+        return await self._hass.async_add_executor_job(size)
+
+    async def async_remove(self) -> None:
+        """Delete the folder, when the user removes the companion."""
+        await self._hass.async_add_executor_job(
+            lambda: shutil.rmtree(self._folder, ignore_errors=True)
+        )
+
+
+class PhotoView(HomeAssistantView):
+    """``/api/<domain>/scan_photos/<file>``: GET shows a photo and POST stores one.
+
+    Both need a login. Only an admin can store a photo. ``may_read`` decides who can see
+    one: it gets the user and the name of the file. An ``<img>`` needs a signed path.
+    """
+
+    requires_auth = True
+
+    def __init__(
+        self,
+        domain: str,
+        files: Callable[[], PhotoFiles | None],
+        may_read: Callable[[User, str], bool],
+    ) -> None:
+        self.url = f"/api/{domain}/scan_photos/{{file}}"
+        self.name = f"api:{domain}:scan_photos"
+        self._files = files
+        self._may_read = may_read
+
+    async def get(self, request: web.Request, file: str) -> web.StreamResponse:
+        """The photo. One that the user must not see is the same as one not there."""
+        files = self._files()
+        if (
+            files is None
+            or (path := files.path(file)) is None
+            or not self._may_read(request[KEY_HASS_USER], file)
+            or not await files.async_exists(file)
+        ):
+            return web.Response(status=HTTPStatus.NOT_FOUND)
+        return web.FileResponse(
+            path,
+            headers={
+                "Content-Type": "image/jpeg",
+                "X-Content-Type-Options": "nosniff",
+                # The name is new for each photo, so the browser can keep it.
+                "Cache-Control": "private, max-age=31536000, immutable",
+            },
+        )
+
+    async def post(self, request: web.Request, file: str) -> web.Response:
+        """Store the JPEG picture in the body. ``?side=`` is cover, spine or back."""
+        if not request[KEY_HASS_USER].is_admin:
+            return web.Response(status=HTTPStatus.UNAUTHORIZED)
+        if (files := self._files()) is None:
+            return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
+        if (request.content_length or 0) > MAX_BYTES:
+            return web.Response(status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        data = await request.read()
+        if len(data) > MAX_BYTES:
+            return web.Response(status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        try:
+            await files.async_save(file, request.query.get("side", ""), data)
+        except BadPhoto:
+            return web.Response(status=HTTPStatus.BAD_REQUEST)
+        return self.json({"file": file})

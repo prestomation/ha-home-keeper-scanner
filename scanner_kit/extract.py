@@ -20,6 +20,11 @@ MAX_TITLE = 300
 MAX_SHORT = 120
 MIN_YEAR = 1000
 MAX_YEAR = 2100
+#: The phone cannot say how sure it is. This is just enough for "Ready to confirm", and
+#: the summary shows such a row before the rows that an AI is sure of.
+PHONE_CERTAINTY = 0.7
+#: The number of other titles that the phone found, for the choice of the user.
+MAX_OTHERS = 3
 #: The sides of an item that a scan can have.
 SIDES = ("cover", "spine", "back")
 
@@ -207,3 +212,25 @@ def clean(form: Form, answer: Any) -> dict[str, Any]:
         "barcode": valid_barcode(raw.get("barcode")),
         "certainty": min(1.0, max(0.0, certainty)),
     }
+
+
+def _normal_case(title: str) -> str:
+    """A title in capital letters, as "The Night Ferry". Another title stays."""
+    if title != title.upper():
+        return title
+    lower = re.sub(r"\b(?![IVX]{2,}\b)\w+", lambda m: m[0].lower(), title)
+    return re.sub(r"(?<![\w'\u2019])\w", lambda m: m[0].upper(), lower)
+
+
+def from_phone(form: Form, titles: Iterable[str]) -> dict[str, Any] | None:
+    """The fields of a reading of the phone, or None if it found no title.
+
+    ``titles`` are the possible titles, the best first. ``titles`` of the result has the
+    others, for :func:`.view.rows`.
+    """
+    names = [_normal_case(name) for t in titles if (name := _words(t, MAX_TITLE))]
+    names = list(dict.fromkeys(n for n in names if any(c.isalnum() for c in n)))
+    if not names:
+        return None
+    fields = clean(form, {"title": names[0], "certainty": PHONE_CERTAINTY})
+    return fields | {"titles": names[1 : 1 + MAX_OTHERS]}
