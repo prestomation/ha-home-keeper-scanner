@@ -1,0 +1,38 @@
+name: Release
+
+# A push to main with a new VERSION makes a release. A version that has a tag is done.
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-test.txt
+      - run: pytest
+      - name: Publish the release file
+        run: |
+          version="$(cat VERSION)"
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "v$version is released"
+            exit 0
+          fi
+          python tools/kit.py build dist
+          flags=()
+          [[ "$version" == *b* ]] && flags+=(--prerelease)
+          python tools/notes.py "$version" > notes.md
+          gh release create "v$version" "dist/scanner-kit-$version.zip" \
+            --target "$GITHUB_SHA" --title "v$version" --notes-file notes.md "${flags[@]}"

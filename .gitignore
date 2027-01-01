@@ -1,0 +1,11 @@
+node_modules/
+__pycache__/
+.venv/
+.hypothesis/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.stryker-tmp/
+mutants/
+reports/
+dist/

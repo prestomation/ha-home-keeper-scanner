@@ -1,0 +1,15 @@
+{
+  "testRunner": "vitest",
+  "coverageAnalysis": "perTest",
+  "reporters": ["clear-text"],
+  "disableTypeChecks": true,
+  "timeoutMS": 15000,
+  "mutate": [
+    "web/src/title.ts",
+    "web/src/frames.ts",
+    "web/src/geometry.ts",
+    "web/src/decode.ts",
+    "web/src/picture.ts"
+  ],
+  "thresholds": { "high": 90, "low": 80, "break": 80 }
+}
