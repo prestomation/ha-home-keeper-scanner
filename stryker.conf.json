@@ -13,7 +13,17 @@
     "web/src/decode.ts",
     "web/src/picture.ts",
     "web/src/camera.ts",
-    "web/src/ocr-client.ts"
+    "web/src/ocr-client.ts",
+    "web/src/shelf.ts",
+    "web/src/screen/compare.ts",
+    "web/src/screen/eye.ts",
+    "web/src/screen/html.ts",
+    "web/src/screen/list.ts",
+    "web/src/screen/rows.ts",
+    "web/src/screen/screen.ts",
+    "web/src/screen/settings.ts",
+    "web/src/screen/summary.ts",
+    "web/src/screen/text.ts"
   ],
   "thresholds": {
     "high": 90,

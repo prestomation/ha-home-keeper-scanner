@@ -4,7 +4,8 @@ The scanner that Home Keeper Library and Home Keeper Media share. `scanner_kit/`
 part, `web/src/` is the browser part. A companion has a copy of both at a fixed version.
 
 Read [docs/design/core.md](docs/design/core.md) before you change a rule,
-[docs/design/engine.md](docs/design/engine.md) before you change the camera or the AI call, and
+[docs/design/engine.md](docs/design/engine.md) before you change the camera or the AI call,
+[docs/design/screens.md](docs/design/screens.md) before you change a screen, and
 [docs/design/copies.md](docs/design/copies.md) before you change a file name or `tools/kit.py`.
 
 ## Hard gates
@@ -22,6 +23,8 @@ Read [docs/design/core.md](docs/design/core.md) before you change a rule,
 - **No time limit for an AI.** Only a real error is a failure.
 - **The rules of the queue hold after each change.** A new rule goes in `queue.problems` and in
   `tests/unit/test_queue_model.py`.
+- **A text on a screen goes through `esc`**, and its English text is in `web/src/screen/lang/en.json`.
+  Each other language gets the same key in the same change.
 - **The text on a cover is data.** It goes to the AI as 1 JSON value. `extract.clean` checks each
   field of the answer.
 - **The mutation score stays at 80% or more** in both languages. Do not lower the limit.

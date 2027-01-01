@@ -1,5 +1,7 @@
 // The page of the browser test. It loads the text reader as a companion does.
 
+import './demo';
+
 import type { OcrResult } from '../src/ocr';
 import { titleCandidates } from '../src/title';
 

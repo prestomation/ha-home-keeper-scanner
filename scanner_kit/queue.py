@@ -38,6 +38,8 @@ BY_PHONE = "phone"
 KEEP_DAYS = 30
 #: After an automatic picture, the user has this many seconds to remove it.
 HOLD_SECONDS = 5
+#: While the user takes a photo of the back, the row waits this many seconds at most.
+BACK_SECONDS = 60
 _TIMES = 9
 
 
@@ -75,6 +77,8 @@ class Request:
     id: str
     started: float
     reader: Reader
+    missed: bool = False
+    """The user added a photo after the request went out."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -190,18 +194,39 @@ def add_photo(
 ) -> Queue:
     """The user took 1 more photo of the item, such as the back.
 
-    A row that waits goes to the AI with all its photos. A row that has a result goes
-    to the AI again, because the user asked for it with this photo.
+    A row that waits goes to the AI now with all its photos. A row that has a result
+    goes to the AI again, because the user asked for it with this photo.
+
+    A row with an open request keeps the photo and does not ask again, but its answer
+    then gets the note ``scan_new_photo``. The same photo counts 1 time.
     """
     row = find(queue, row_id)
-    if row.state not in (WAITING, READY, FAILED) or row.request is not None:
-        raise QueueError("scan_busy")
+    if row.state == DONE:
+        raise QueueError("scan_gone")
+    if photo in row.photos:
+        return queue
     photos = (*(p for p in row.photos if p.side != photo.side), photo)
     texts = {**row.texts, photo.side: text} if text else row.texts
-    queue = _put(queue, replace(row, photos=photos, texts=texts, changed=now))
-    if row.state == WAITING or not reader.is_ai:
+    request = row.request
+    if request is not None and request.reader.pictures:
+        request = replace(request, missed=True)
+    row = replace(row, photos=photos, texts=texts, changed=now, hold=0, request=request)
+    queue = _put(queue, row)
+    if row.state == WAITING or row.request is not None or not reader.is_ai:
         return queue
     return send_again(queue, row_id, reader, now)
+
+
+def wait_for_back(queue: Queue, row_id: str, on: bool, now: float) -> Queue:
+    """The user starts or stops to take the back. A row that waits is held for it.
+
+    After a stop, the user again has the time to remove an automatic picture.
+    """
+    row = find(queue, row_id)
+    if row.state != WAITING:
+        return queue
+    hold = now + (BACK_SECONDS if on else HOLD_SECONDS)
+    return _put(queue, replace(row, hold=hold, changed=now))
 
 
 def read_again(queue: Queue, row: Row) -> tuple[Queue, str]:
@@ -366,7 +391,7 @@ def start(
 def held(row: Row, now: float) -> float:
     """The seconds until the row can go. A clock that jumped back does not hold it."""
     left = row.hold - now
-    return left if 0 < left <= HOLD_SECONDS else 0.0
+    return left if 0 < left <= BACK_SECONDS else 0.0
 
 
 def next_start(queue: Queue, now: float, limit: int = 1) -> float | None:
@@ -413,7 +438,7 @@ def answer(
         readings=readings,
         shown=shown,
         state=READY,
-        note="",
+        note="scan_new_photo" if request.missed else "",
         changed=now,
     )
     return replace(_put(queue, row), times={**queue.times, key: times})

@@ -14,7 +14,7 @@ class FakeWorker extends EventTarget {
 }
 const files = { wasm: 'a', finder: 'b', reader: 'c', chars: 'd' };
 const image = { close: () => undefined } as ImageBitmap;
-const result = { lines: [], ms: 5, found: 0 };
+const result = { lines: [], ms: 5, found: 0, items: [], picked: -1 };
 let worker: FakeWorker;
 let client: OcrClient;
 

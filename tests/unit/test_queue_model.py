@@ -135,12 +135,17 @@ class Scans(RuleBasedStateMachine):
         try:
             self.queue = q.add_photo(self.queue, row_id, photo, "", reader, self.now)
         except q.QueueError:
-            assert row.request is not None or row.state in (q.READING, q.DONE)
+            assert row.state == q.DONE
             return
-        assert self.queue.rows[0].photos.count(photo) <= 1
-        if row.state != q.WAITING and reader.is_ai:
+        new = photo not in row.photos
+        if new and row.request is None and row.state != q.WAITING and reader.is_ai:
             self.private = False
             self.permit(row_id)
+
+    @rule(row_id=rows, on=st.booleans())
+    def take_the_back(self, row_id: str, on: bool) -> None:
+        if self.row(row_id) is not None:
+            self.queue = q.wait_for_back(self.queue, row_id, on, self.now)
 
     @rule(row_id=rows)
     def confirm(self, row_id: str) -> None:

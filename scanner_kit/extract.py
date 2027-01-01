@@ -43,7 +43,7 @@ class Kind:
     creator: str
     """Who the creator is, in English, for the AI."""
     home: str = ""
-    """The domain of the companion that keeps this kind, if it is not this one."""
+    """The name of the companion that keeps this kind, if it is not this one."""
 
 
 @dataclass(frozen=True)
@@ -135,7 +135,7 @@ SURE = 0.8
 
 
 def other_home(form: Form, fields: Mapping[str, Any]) -> str:
-    """The domain of the companion that keeps this item, or empty for this one."""
+    """The name of the companion that keeps this item, or empty for this one."""
     if (fields.get("certainty") or 0) < SURE:
         return ""
     return next((k.home for k in form.kinds if k.name == fields.get("kind")), "")

@@ -1,6 +1,6 @@
 import * as fc from 'fast-check';
 import { expect, it, vi } from 'vitest';
-import { fitSize, grab, guideFrame, toJpeg } from '../src/picture';
+import { cutOut, fitSize, guideFrame, toJpeg, visiblePart } from '../src/picture';
 import type { Side } from '../src/types';
 
 const px = fc.integer({ min: 1, max: 5000 });
@@ -19,12 +19,21 @@ it('makes a picture smaller, never larger', () => {
   expect(fitSize(300, 200, 1280)).toEqual({ width: 300, height: 200 });
   expect(fitSize(9000, 1, 1280)).toEqual({ width: 1280, height: 1 });
 });
-it('takes the part of the camera picture in the guide frame', async () => {
+it('keeps the frame of a spine near the tap and in the picture', () => {
+  const x = (at?: number): number => Math.round(guideFrame(1000, 1000, 'spine', at).x);
+  expect([x(), x(200), x(0), x(1000)]).toEqual([426, 126, 0, 853]);
+});
+it('finds the part of the camera picture that a box shows', () => {
+  expect(visiblePart(1920, 1080, 400, 400)).toEqual({ x: 420, y: 0, w: 1080, h: 1080 });
+  expect(visiblePart(1080, 1920, 400, 300)).toEqual({ x: 0, y: 555, w: 1080, h: 810 });
+  expect(visiblePart(640, 480, 0, 300)).toEqual({ x: 0, y: 0, w: 640, h: 480 });
+});
+it('cuts a part out in whole pixels, never an empty one', async () => {
   const make = vi.fn(async () => ({}));
   vi.stubGlobal('createImageBitmap', make);
-  const video = { videoWidth: 1000, videoHeight: 1000 } as HTMLVideoElement;
-  await grab(video, 'spine');
-  expect(make).toHaveBeenCalledWith(video, 426, 40, 147, 920);
+  const source = {} as ImageBitmap;
+  await cutOut(source, { x: 1.4, y: 2.6, w: 10.5, h: 0.2 });
+  expect(make).toHaveBeenCalledWith(source, 1, 3, 11, 1);
   vi.unstubAllGlobals();
 });
 it('makes a JPEG of the limited size, or gives an error', async () => {
