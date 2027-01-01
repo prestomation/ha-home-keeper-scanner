@@ -60,7 +60,7 @@ try {
   page.on('console', (message) => /content security policy/i.test(message.text()) && errors.push(message.text()));
   await page.goto(`${origin}${BASE}`);
   await page.locator('#start:enabled').waitFor({ timeout: 60000 });
-  const loaded = asked.length;
+  let loaded = asked.length;
   await shot('start');
 
   await page.fill('#phone', 'Test phone');
@@ -70,15 +70,32 @@ try {
   assert.match(await row.first().innerText(), /kite season/i);
   await shot('scan');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
-  for (let i = 0; i < 6; i++) await page.click('[data-result=good]');
+  // The phone stops the page during the test: the readings stay, and the report says it.
+  await page.reload();
+  await page.locator('#start:enabled').waitFor({ timeout: 60000 });
+  await page.click('#see');
+  assert.match(await page.inputValue('textarea'), /during the test[\s\S]*Picture: spine, automatic, "KITE SEASON"[\s\S]*Read: "KITE SEASON" \d+x[\s\S]*getUserMedia ok/i);
+  await page.click('#again');
+  loaded = asked.length;
+  await page.click('#start');
+  await row.first().waitFor({ timeout: 60000 });
+  const answerStep = async (result) => {
+    await page.waitForTimeout(550);
+    await page.click(`[data-result=${result}]`);
+  };
+  // A double tap answers 1 step.
+  await page.waitForTimeout(550);
+  await page.dblclick('[data-result=good]');
+  await page.getByText('Step 2 of 8').waitFor();
+  for (let i = 0; i < 5; i++) await answerStep('good');
   await page.getByText('Reading with AI: Pretend AI').waitFor();
   // A tap just after an automatic picture of the same spine makes no second one.
   await page.waitForTimeout(2100);
   await page.click('[data-act=take]');
   await page.locator('.hks-row', { hasText: 'Reading' }).waitFor({ timeout: 30000 });
   await shot('ai');
-  await page.click('[data-result=bad]');
-  await page.click('[data-result=good]');
+  await answerStep('bad');
+  await answerStep('good');
   await page.fill('[data-note=queue]', 'It was <b>slow</b>');
   await page.click('#copy');
   await page.getByText('The report is copied.').waitFor();
@@ -102,17 +119,30 @@ try {
       await blocked((no, yes) => Object.assign(new Image(), { onerror: no, onload: yes, src: `${url}image` })),
       await import(`${url}script.js`).then(() => 'sent', () => 'blocked'),
       await new Promise((done) => (worker.onmessage = (event) => done(event.data))),
+      typeof RTCPeerConnection === 'undefined' ? 'blocked' : 'open',
       navigator.sendBeacon(`${url}beacon`, 'x') && 'asked',
     ];
   }, `${origin}${BASE}`);
   await page.waitForTimeout(500);
-  assert.deepEqual(ways.slice(0, 4), ['blocked', 'blocked', 'blocked', 'blocked']);
+  assert.deepEqual(ways.slice(0, 5), Array(5).fill('blocked'));
   assert.equal(asked.length, loaded, 'the server got nothing');
 
-  // A new start keeps the results.
-  await page.reload();
-  await page.click('#see');
-  assert.match(await page.inputValue('textarea'), /started 2 time/);
+  // A reader that does not start: the report says why.
+  const broken = await context.newPage();
+  await broken.addInitScript(() => {
+    window.Worker = class {
+      constructor() {
+        throw new TypeError('no worker here');
+      }
+    };
+  });
+  await broken.goto(`${origin}${BASE}`);
+  await broken.click('#start:enabled');
+  await broken.getByRole('button', { name: 'Start it again' }).or(broken.locator('[data-act=start-reader]')).first().waitFor();
+  await broken.click('[data-act=leave]');
+  const why = await broken.inputValue('textarea');
+  assert.match(why, /Problem: text reader, start, step 1: TypeError: no worker here/);
+  assert.match(why, /7\. A slow AI: NOT GOOD/, 'a new start keeps the results');
   console.log('passed');
 } finally {
   await browser.close();

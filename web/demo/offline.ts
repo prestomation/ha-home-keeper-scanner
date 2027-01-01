@@ -13,15 +13,18 @@ async function inMemory(url: string, type?: string): Promise<string> {
 }
 
 /**
- * After this, the browser refuses each network call of this page. A page can only make its
- * policy stricter, so no code of the page can undo it. A worker that starts from memory
- * gets the same policy.
+ * After this, the browser refuses each fetch, image, script, beacon and socket of this page.
+ * A page can only make its policy stricter, so no code of the page can undo it. A worker that
+ * starts from memory gets the same policy. The policy does not stop a call from browser to
+ * browser, so that part of the browser goes away. It also does not stop a link to another
+ * page, and this page has no code that opens one.
  */
 export function lockNetwork(): void {
   const meta = document.createElement('meta');
   meta.httpEquiv = 'Content-Security-Policy';
   meta.content = "default-src 'none'; script-src blob: 'wasm-unsafe-eval'; worker-src blob:; connect-src blob:; img-src blob:; style-src 'unsafe-inline'; form-action 'none'";
   document.head.append(meta);
+  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false });
 }
 
 /** Get each file of the text reader, and give a function that starts a reader from memory. */

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { AI_SECONDS, DemoCompanion, HOLD_SECONDS, PHONE, PRETEND_AI, nice } from '../demo/companion';
-import { STEPS, median, noAnswer, report, type Results } from '../demo/report';
+import { STEPS, hasResults, median, nextStep, noAnswer, report, type Results } from '../demo/report';
 import type { ScanState } from '../src/screen';
 
 let now = 0;
@@ -80,26 +80,47 @@ describe('the companion of the test page', () => {
     pass(c, 1);
     expect(states()).toEqual(['reading']);
   });
+  it('keeps a row as it was if the phone finds no title', async () => {
+    const c = make();
+    await add(c, 'a');
+    await add(c, 'b', 'SALT ROAD');
+    pass(c, 1);
+    for (const id of ['a', 'b']) await c.send({ do: 'phone_result', id, texts: {}, titles: [] });
+    expect(states()).toEqual(['reading', 'waiting']);
+    pass(c, AI_SECONDS);
+    expect(seen.rows[0].fields.title).toBe('Night Ferry');
+  });
   it('writes a title as a person does', () => {
     expect([nice('THE LAST ÉCLAIR'), nice("DON'T LOOK (NOW)")]).toEqual(['The Last Éclair', "Don't Look (Now)"]);
   });
 });
 
 describe('the report', () => {
-  const results = (): Results => ({ phone: 'Pixel 8\nx', browser: 'Chrome', loadMs: 900.4, starts: 2, answers: {} });
+  const results = (): Results => ({ phone: 'Pixel 8\nx', browser: 'Chrome', loadMs: 900.4, readers: 2, open: false, stops: 1, problems: ['text reader,\nstart'], log: ['opened'], answers: {} });
   it('says each step, also one that was not done', () => {
     const r = results();
-    r.answers.spine = { ...noAnswer(), result: 'bad', note: ' wrong\n title ', readings: [{ ms: 300.2, title: '' }, { ms: 500, title: '' }, { ms: 410, title: '' }], pictures: ['spine, automatic, "HEAT"'] };
-    const text = report(r, '1 (abc)', ['opened']);
+    r.answers.spine = { ...noAnswer(), result: 'bad', note: ' wrong\n title ', readings: [{ ms: 300.2, title: '' }, { ms: 500, title: 'HEAT' }, { ms: 410, title: 'HEAT' }], pictures: ['spine, automatic, "HEAT"'] };
+    const text = report(r, '1 (abc)');
     expect(text).toContain('Phone: Pixel 8 x\n');
-    expect(text).toContain('1. 1 spine on a full shelf: NOT GOOD\n   Note: wrong title\n   Picture: spine, automatic, "HEAT"\n   3 readings, middle 410 ms, slowest 500 ms\n   Times: 300, 500, 410\n');
+    expect(text).toContain('1. 1 spine on a full shelf: NOT GOOD\n   Note: wrong title\n   Picture: spine, automatic, "HEAT"\n   3 readings, middle 410 ms, slowest 500 ms\n   Times: 300, 500, 410\n   Read: "HEAT" 2x, nothing 1x\n');
     expect(text.match(/NOT DONE/g)).toHaveLength(STEPS.length - 1);
-    expect(text).toMatch(/started 2 time\(s\)[\s\S]*Camera:\n {3}opened$/);
+    expect(text).toMatch(/It started 2 time\(s\)[\s\S]*again, 1 time[\s\S]*Problem: text reader, start\n[\s\S]*Camera:\n {3}opened$/);
+  });
+  it('finds the next open step, and knows if there are results', () => {
+    const r = results();
+    Object.assign(r, { stops: 0, problems: [] });
+    expect([nextStep({}), nextStep({}, 2), nextStep({}, STEPS.length - 1), hasResults(r)]).toEqual([0, 3, -1, false]);
+    r.answers = Object.fromEntries(STEPS.map((s) => [s.id, { ...noAnswer(), result: 'good' as const }]));
+    expect([nextStep(r.answers), nextStep(r.answers, 1), hasResults(r)]).toEqual([-1, -1, true]);
+    r.answers.dark.result = '';
+    expect([nextStep(r.answers), nextStep(r.answers, 3)]).toEqual([3, -1]);
+    r.answers = { spine: { ...noAnswer(), readings: [{ ms: 1, title: '' }] } };
+    expect(hasResults(r)).toBe(true);
   });
   it('cuts a long list of times and counts them all', () => {
     const r = results();
     r.answers.spine = { ...noAnswer(), readings: Array.from({ length: 50 }, () => ({ ms: 7, title: '' })) };
-    expect(report(r, '', [])).toMatch(/50 readings[^\n]*\n {3}Times: (7, ){39}7, …\n/);
+    expect(report(r, '')).toMatch(/50 readings[^\n]*\n {3}Times: (7, ){39}7, …\n/);
     expect([median([1, 2]), median([3, 1, 2])]).toEqual([2, 2]);
   });
 });

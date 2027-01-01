@@ -105,6 +105,8 @@ export class DemoCompanion {
     } else if (command.do === 'wait_for_back') {
       if (item.state === 'waiting') item.from = now + (command.on ? BACK_SECONDS : HOLD_SECONDS);
     } else if (command.do === 'phone_result') {
+      // With no title, the row stays as it was, and an AI can still read it.
+      if (!command.titles.length) return;
       item.titles = command.titles;
       this.byPhone(item);
     } else if (command.do === 'set_title') Object.assign(item, { state: 'ready', note: '', title: command.title });

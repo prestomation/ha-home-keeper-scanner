@@ -8,15 +8,20 @@ import { esc } from '../src/screen/html';
 import { titleCandidates } from '../src/title';
 import { DemoCompanion, PHONE, PRETEND_AI } from './companion';
 import { loadReader, lockNetwork } from './offline';
-import { STEPS, noAnswer, report, type Answer, type Results } from './report';
+import { STEPS, hasResults, nextStep, noAnswer, report, type Answer, type Results } from './report';
 import { pageStyles } from './style';
 
 declare const VERSION: string;
 const KEY = 'scanner-test';
+const DOUBLE_TAP_MS = 500;
 const app = document.getElementById('app') as HTMLElement;
+/** Starts a text reader. It is null until the page has all its files. */
+let start: (() => Promise<OcrClient>) | null = null;
+let problem = '';
+let atHome = true;
 
 function stored(): Results {
-  const empty: Results = { phone: '', browser: navigator.userAgent, loadMs: 0, starts: 0, answers: {} };
+  const empty: Results = { phone: '', browser: navigator.userAgent, loadMs: 0, readers: 0, open: false, stops: 0, problems: [], log: [], answers: {} };
   try {
     return { ...empty, ...(JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Results>), browser: navigator.userAgent };
   } catch {
@@ -26,6 +31,7 @@ function stored(): Results {
 
 /** The page keeps the results, because a phone can stop a page that uses much memory. */
 function save(): void {
+  results.log = [...oldLog, ...camLogLines()].slice(-40);
   try {
     localStorage.setItem(KEY, JSON.stringify(results));
   } catch {
@@ -34,6 +40,7 @@ function save(): void {
 }
 
 const results = stored();
+let oldLog = results.log;
 const answer = (id: string): Answer => (results.answers[id] ??= noAnswer());
 
 /** Chrome on Android hides the model and the version in its usual text. */
@@ -45,50 +52,51 @@ async function browser(): Promise<void> {
   results.browser = `${navigator.userAgent} | ${[more.model, more.platform, more.platformVersion, names].filter(Boolean).join(' ')}`;
 }
 
-const page = (html: string): void => {
+const page = (html: string, isHome = false): void => {
+  atHome = isHome;
   app.innerHTML = html;
   scrollTo(0, 0);
 };
 const on = (selector: string, act: (element: HTMLElement) => void): void =>
   app.querySelectorAll<HTMLElement>(selector).forEach((element) => element.addEventListener('click', () => act(element)));
 
-function home(start: (() => Promise<OcrClient>) | null, problem = ''): void {
-  const done = STEPS.some((s) => answer(s.id).result);
+function home(): void {
   page(`<h1>Home Keeper Scanner test</h1>
 <p>This page has the real scan screens, the real camera and the real text reader. You need about 5 minutes, a shelf, and 3 movies, games, books or CDs.</p>
 <div class="box"><b>No picture leaves this page.</b> ${start
-    ? 'All files are loaded. The browser now blocks each network call of this page, so you can also turn off the network.'
-    : 'First the page loads its files. Then the browser blocks each network call of this page.'}
+    ? 'All files are loaded. The browser now blocks the network calls of this page, so you can also turn off the network.'
+    : 'First the page loads its files. Then the browser blocks the network calls of this page.'}
 Your results stay in this browser until you copy or delete them.</div>
 <div class="box"><p role="status" id="load">${esc(problem || (start ? 'The page is ready.' : 'The page loads the text reader, about 10 MB.'))}</p>
 <label>Your phone, for example "iPhone 15" or "Pixel 8"<input class="t" id="phone" value="${esc(results.phone)}" autocomplete="off"></label>
-<div class="row"><button class="t main" id="start"${start ? '' : ' disabled'}>Start the test</button>${done ? '<button class="t" id="see">See the results</button><button class="t" id="clear">Delete the results</button>' : ''}</div></div>
+<div class="row"><button class="t main" id="start"${start ? '' : ' disabled'}>Start the test</button>${hasResults(results) ? '<button class="t" id="see">See the results</button><button class="t" id="clear">Delete the results</button>' : ''}</div></div>
 <h2>The steps</h2><ol>${STEPS.map((s) => `<li><b>${esc(s.name)}.</b> ${esc(s.todo)}</li>`).join('')}</ol>
 <h2>What this page cannot show</h2>
 <ul><li><b>The Home Assistant apps.</b> They show pages in a part of their own, which can have other camera rules and less memory. Your browser can work while an app does not.</li>
 <li><b>A real AI.</b> The "Pretend AI" waits 20 seconds and then gives the text that the phone read. It shows the list, and not how well an AI reads.</li>
 <li><b>The search for the correct title,</b> and the save to a library.</li></ul>
-<p class="muted">Version ${esc(VERSION)}. The code and the licenses are at <a href="https://github.com/prestomation/ha-home-keeper-scanner" rel="noreferrer">github.com/prestomation/ha-home-keeper-scanner</a>.</p>`);
+<p class="muted">Version ${esc(VERSION)}. The code and the licenses are at <a href="https://github.com/prestomation/ha-home-keeper-scanner" rel="noreferrer">github.com/prestomation/ha-home-keeper-scanner</a>.</p>`, true);
   const phone = app.querySelector('#phone') as HTMLInputElement;
   phone.addEventListener('input', () => {
     results.phone = phone.value;
     save();
   });
-  on('#see', () => summary(start));
+  on('#see', summary);
   on('#clear', () => {
     if (!confirm('Delete the results of this test?')) return;
-    results.answers = {};
-    results.starts = 1;
+    Object.assign(results, { answers: {}, problems: [], stops: 0, readers: 0 });
+    oldLog = [];
     save();
-    home(start, problem);
+    home();
   });
-  // After a restart of the page, go on at the first open step.
-  const open = STEPS.findIndex((s) => !answer(s.id).result);
-  if (start) on('#start', () => void scan(start, Math.max(0, open)));
+  // Go on at the first open step. If each step has a result, do the test again.
+  if (start) on('#start', () => void scan(Math.max(0, nextStep(results.answers))));
 }
 
-async function scan(start: () => Promise<OcrClient>, first: number): Promise<void> {
+async function scan(first: number): Promise<void> {
   let index = first;
+  results.open = true;
+  save();
   const say = await loadTexts('en');
   page(`<div class="bar"></div><div class="todo" tabindex="-1"></div><div class="${PAGE_CLASS}"></div>`);
   const bar = app.querySelector('.bar') as HTMLElement;
@@ -102,10 +110,11 @@ async function scan(start: () => Promise<OcrClient>, first: number): Promise<voi
     clearInterval(timer);
     size.disconnect();
     screen.close();
+    results.open = false;
   };
   const finish = (): void => {
     close();
-    summary(start);
+    summary();
   };
   const screen: ScanScreen = new ScanScreen({
     say,
@@ -121,28 +130,50 @@ async function scan(start: () => Promise<OcrClient>, first: number): Promise<voi
   }, companion.state(), {
     canRead: canReadText,
     async startReader() {
-      const client = await start();
+      const client = await noted('start', () => (start as () => Promise<OcrClient>)());
       results.loadMs = client.loadMs;
+      results.readers++;
+      save();
       return {
         close: () => client.close(),
         async read(image, options) {
-          const result = await client.read(image, options);
-          answer(step().id).readings.push({ ms: result.ms, title: titleCandidates(result.lines)[0]?.text ?? '' });
+          // The user can go to the next step during the reading.
+          const { id } = step();
+          const result = await noted('read', () => client.read(image, options));
+          answer(id).readings.push({ ms: result.ms, title: titleCandidates(result.lines)[0]?.text ?? '' });
+          save();
           return result;
         },
       };
     },
   });
+  /** The screen only says that the reader stopped, so keep the reason for the report. */
+  const noted = async <T>(what: string, act: () => Promise<T>): Promise<T> => {
+    try {
+      return await act();
+    } catch (err) {
+      const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+      // A reading that ends because the user closed the scan is not a problem.
+      if (results.open) results.problems = [...results.problems, `text reader, ${what}, step ${index + 1}: ${message}`].slice(-20);
+      save();
+      throw err;
+    }
+  };
   const showStep = (): void => {
     const { name, todo, good } = step();
     text.innerHTML = `<b>${esc(name)}.</b> ${esc(todo)}<p class="muted">Good: ${esc(good)}</p>`;
     bar.innerHTML = `<b>Step ${index + 1} of ${STEPS.length}</b><div class="row"><button class="t" data-result="good">Good</button><button class="t" data-result="bad">Not good</button><button class="t" data-result="">Skip</button></div>`;
+    // A double tap must not answer the next step too.
+    const shown = performance.now();
     bar.querySelectorAll<HTMLElement>('[data-result]').forEach((button) => button.addEventListener('click', () => {
-      answer(step().id).result = button.dataset.result as Answer['result'];
+      if (performance.now() - shown < DOUBLE_TAP_MS) return;
+      const result = button.dataset.result as Answer['result'];
+      if (result) answer(step().id).result = result;
       save();
-      if (index + 1 === STEPS.length) return finish();
+      const next = nextStep(results.answers, index);
+      if (next < 0) return finish();
       const before = reader();
-      index++;
+      index = next;
       if (reader() !== before) companion.use(reader());
       showStep();
       scrollTo(0, 0);
@@ -157,7 +188,7 @@ async function scan(start: () => Promise<OcrClient>, first: number): Promise<voi
   await screen.open();
 }
 
-function summary(start: (() => Promise<OcrClient>) | null): void {
+function summary(): void {
   page(`<h1>The results</h1><p>Say what went wrong, if something did. Then copy the report and paste it in the chat. It has the titles that the phone read, your phone and your browser. It has no picture.</p>
 <div class="box">${STEPS.map((s, i) => `<div class="item"><b>${i + 1}. ${esc(s.name)}</b><div class="row" role="group" aria-label="${esc(s.name)}">${(['good', 'bad', ''] as const)
     .map((r) => `<button class="t" data-step="${s.id}" data-set="${r}" aria-pressed="${answer(s.id).result === r}">${{ good: 'Good', bad: 'Not good', '': 'Not done' }[r]}</button>`).join('')}</div>
@@ -167,7 +198,7 @@ function summary(start: (() => Promise<OcrClient>) | null): void {
   const text = app.querySelector('textarea') as HTMLTextAreaElement;
   const show = (): void => {
     save();
-    text.value = report(results, VERSION, camLogLines());
+    text.value = report(results, VERSION);
   };
   show();
   on('[data-set]', (button) => {
@@ -189,23 +220,26 @@ function summary(start: (() => Promise<OcrClient>) | null): void {
       },
     );
   });
-  on('#again', () => home(start));
+  on('#again', home);
 }
 
 async function main(): Promise<void> {
   document.head.append(Object.assign(document.createElement('style'), { textContent: pageStyles + scanStyles }));
-  results.starts++;
+  if (results.open) results.stops++;
+  results.open = false;
   save();
-  home(null, canReadText() ? '' : 'This browser cannot read text. Use a newer browser.');
+  if (!canReadText()) problem = 'This browser cannot read text. Use a newer browser.';
+  home();
   void browser();
-  if (!canReadText()) return;
+  if (problem) return;
   try {
-    const start = await loadReader();
+    start = await loadReader();
     lockNetwork();
-    home(start);
   } catch (err) {
-    home(null, `The page did not load: ${(err as Error).message}. Load it again.`);
+    problem = `The page did not load: ${(err as Error).message}. Load it again.`;
   }
+  // The user can be in the results at this time, and a text in the phone field stays.
+  if (atHome) home();
 }
 
 void main();
