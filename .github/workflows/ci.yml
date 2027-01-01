@@ -19,8 +19,44 @@ jobs:
       - run: pip install -r requirements-test.txt
       - run: ruff check .
       - run: ruff format --check .
-      - run: mypy
       - run: pytest
+
+  # The oldest Home Assistant of Library, one in the middle and the newest. In the
+  # oldest, an AI task has no form, so there the scanner must use the phone.
+  home-assistant:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ha: "2025.7.4"
+            python: "3.13"
+            packages: pytest-homeassistant-custom-component==0.13.264 pycares<5
+          - ha: "2026.1.3"
+            python: "3.13"
+            packages: pytest-homeassistant-custom-component==0.13.308
+          - ha: "2026.12.3"
+            python: "3.14"
+            packages: pytest-homeassistant[bluetooth]==2026.12.3 mypy==2.5.0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install Home Assistant
+        env:
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          read -ra packages <<< "$PACKAGES"
+          tools/install-ha.sh "${packages[@]}"
+      - name: Check the version
+        env:
+          WANTED: ${{ matrix.ha }}
+        run: test "$(python -c 'from homeassistant.const import __version__ as v; print(v)')" = "$WANTED"
+      # The plugin respx imports httpx before Home Assistant can replace it.
+      - run: pytest tests/component -o asyncio_mode=auto -p no:respx
+      - if: matrix.python == '3.14'
+        run: mypy
 
   web:
     runs-on: ubuntu-latest
@@ -33,6 +69,19 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+
+  # A real browser reads drawn covers with the real models.
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
 
   mutation:
     runs-on: ubuntu-latest

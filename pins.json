@@ -1,0 +1,9 @@
+{
+  "onnxruntime-web": {
+    "version": "1.23.2",
+    "reviewed": "2027-01-01",
+    "untilIos": "17.5",
+    "why": "1.24.1 to 1.30.0 do not start on iOS 16.4 to 17.4. 1.31.1 is not tested there.",
+    "updateNow": "An advisory for the WebAssembly part, or a browser that does not run it."
+  }
+}

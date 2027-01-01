@@ -1,0 +1,52 @@
+# Camera, text reader and AI call
+
+The parts of the scanner that touch a browser or Home Assistant.
+
+## Goals
+
+- **G1. Nothing leaves the home for the text reader.** All its files come from Home Assistant.
+- **G2. Nothing loads before the user opens the scan.**
+- **G3. The camera is off when the scan is closed,** in each order of taps.
+- **G4. The AI sees a picture only during the call,** and only for a user who may use that AI.
+
+## Design
+
+**Camera.** `camera.ts` gives 1 frame at a time. Each start and each stop has a new number, so a
+camera that opens after the user closed the scan goes off at once. `start` also opens the camera
+again if its track ended or its picture is frozen. The camera needs HTTPS.
+
+**Barcode.** `barcode.ts` uses the detector of the browser. If there is none, it loads `zxing`.
+
+**Text reader.** `start-ocr.ts` makes a worker, so the camera picture does not stop. The worker
+runs PP-OCRv6 tiny with ONNX Runtime, in 1 thread, because Home Assistant does not isolate its
+pages. The first scan downloads about 9 MB. After an error of the worker, each question gets the
+error at once, and the companion makes a new reader.
+
+**Files.** `rollup-plugin.mjs` puts the files in the bundle of the companion, each with a hash in
+its name and a `.gz` copy. `assets.json` has the SHA-256 of each file, and a different file stops
+the build.
+
+**AI call.** `ai.py` calls the service `ai_task.generate_data`. It first checks that the user may
+control the entity, because Home Assistant does this only from 2026.11. `ScanPictures` is a media
+source that knows a picture only during the call. It has no web address and an empty list. The
+scanner gives the AI no tools of Home Assistant. An entity can have tools of its provider, such as
+a web search, so the setting tells the admin to choose an entity without them.
+
+An AI task takes a form and pictures from Home Assistant 2025.8. Before that, the phone reads.
+
+**Runner.** `runner.py` sends the rows of the queue. It saves the queue before each request, so a
+crash never sends a row 2 times. A stop by the user cancels the call.
+
+## Limits
+
+- **Time.** The scanner has no time limit. The software of OpenAI, OpenRouter and Anthropic has its
+  own limit of 10 minutes, and can then send the request again. Ollama has no limit.
+- **Old iPhones.** ONNX Runtime 1.24.1 to 1.30.0 do not start on iOS 16.4 to 17.4, so the version
+  is fixed. `pins.json` says what would force an update. A weekly job asks for a look after 1 year,
+  or when the iPhone app no longer supports these versions.
+
+## One-way doors
+
+- The names of the error keys that `ai.py` raises: `scan_ai_failed`, `scan_ai_not_allowed`,
+  `ai_no_pictures`, `scan_no_text` and `scan_too_many_pictures`.
+- The module name `scan-kit-files` in the bundle of a companion.

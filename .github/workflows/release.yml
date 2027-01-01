@@ -27,10 +27,11 @@ jobs:
           node-version: "22"
           cache: npm
       - run: npm ci
-      - run: mypy
       - run: pytest
       - run: npm run typecheck
       - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
       - name: Publish the release file
         run: |
           version="$(cat VERSION)"

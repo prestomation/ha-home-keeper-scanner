@@ -1,5 +1,6 @@
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+# tests/component needs Home Assistant: see tools/install-ha.sh.
+testpaths = ["tests/unit"]
 pythonpath = ["."]
 
 [tool.mypy]
@@ -17,6 +18,8 @@ select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "RUF"]
 
 [tool.mutmut]
 source_paths = ["scanner_kit"]
+# It needs Home Assistant. tests/component has its tests.
+do_not_mutate = ["scanner_kit/ai.py"]
 also_copy = ["tests"]
 pytest_add_cli_args_test_selection = ["tests/unit"]
 # The model test runs 10,000 steps, which is too slow for each mutant. Without it, the
