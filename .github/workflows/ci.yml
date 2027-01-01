@@ -67,6 +67,8 @@ jobs:
           node-version: "22"
           cache: npm
       - run: npm ci
+      # Only a warning here. The weekly job fails.
+      - run: node tools/pins.mjs || true
       - run: npm run typecheck
       - run: npm test
 

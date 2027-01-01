@@ -7,8 +7,13 @@
 // The camera log keeps the last camera events for the debug view (`;debug=1`).
 // It is in the module, so it stays when Home Keeper makes a new tab element.
 
-/** "stopped" means that the user closed the camera before it was open. */
-export type StartResult = 'ok' | 'insecure' | 'denied' | 'unsupported' | 'stopped';
+/**
+ * "stopped" means that the user closed the camera before it was open. "busy" means that
+ * another app has the camera, and "missing" that there is none.
+ */
+export type StartResult = 'ok' | 'insecure' | 'denied' | 'busy' | 'missing' | 'unsupported' | 'stopped';
+
+const REFUSED: Record<string, StartResult> = { NotReadableError: 'busy', AbortError: 'busy', NotFoundError: 'missing' };
 
 const LOG_SIZE = 12;
 const logStart = Date.now();
@@ -52,6 +57,7 @@ export class Camera {
   /** Each start and each stop has a new number, so an old loop or event does nothing. */
   private run = 0;
   private starting: Promise<StartResult> | null = null;
+  private giveUp: (result: StartResult) => void = () => undefined;
   private playError = '';
   private frames = 0;
   private lastTime = -1;
@@ -84,7 +90,9 @@ export class Camera {
   /** Open the camera. It opens again if its track ended or its picture is frozen. */
   start(): Promise<StartResult> {
     if (!this.starting) {
-      const opening = this.open().finally(() => {
+      // A question for the permission can stay open, so `stop` ends the wait.
+      const stopped = new Promise<StartResult>((done) => (this.giveUp = done));
+      const opening = Promise.race([this.open(), stopped]).finally(() => {
         if (this.starting === opening) this.starting = null;
       });
       this.starting = opening;
@@ -106,7 +114,8 @@ export class Camera {
       });
     } catch (err) {
       logCam(`getUserMedia ${errName(err)}`);
-      return run === this.run ? 'denied' : 'stopped';
+      if (run !== this.run) return 'stopped';
+      return REFUSED[(err as Error | undefined)?.name ?? ''] ?? 'denied';
     }
     if (run !== this.run) {
       logCam('getUserMedia too late');
@@ -148,11 +157,14 @@ export class Camera {
   private loop(run: number): void {
     if (run !== this.run) return;
     this.timer = setTimeout(async () => {
-      this.checkFrozen();
-      if (this.video.readyState >= 2) {
-        this.frames++;
+      try {
+        this.checkFrozen();
+        if (this.video.readyState >= 2) {
+          this.frames++;
+          await this.onFrame(this.video);
+        }
+      } catch {
         // A frame that cannot be read is normal: the next frame comes.
-        await this.onFrame(this.video).catch(() => undefined);
       }
       this.loop(run);
     }, this.intervalMs);
@@ -224,6 +236,7 @@ export class Camera {
     if (!this.stopped) logCam('stop');
     this.starting = null;
     this.end();
+    this.giveUp('stopped');
   }
 
   private end(): void {

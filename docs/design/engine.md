@@ -35,7 +35,12 @@ a web search, so the setting tells the admin to choose an entity without them.
 An AI task takes a form and pictures from Home Assistant 2025.8. Before that, the phone reads.
 
 **Runner.** `runner.py` sends the rows of the queue. It saves the queue before each request, so a
-crash never sends a row 2 times. A stop by the user cancels the call.
+crash never sends a row 2 times. If the save fails, the row gets the note `scan_not_saved`, nothing
+goes to the AI, and the next change of the queue tries again. 1 save runs at a time, and a stop
+does not cut it. A stop by the user cancels the call. `close` saves an answer that is already there.
+
+**Save.** The `Store` of Home Assistant only logs a full disk. `checked_store.py` has a `Store` that
+raises, so the runner knows. The companion must use it for the queue.
 
 ## Limits
 
@@ -43,10 +48,19 @@ crash never sends a row 2 times. A stop by the user cancels the call.
   own limit of 10 minutes, and can then send the request again. Ollama has no limit.
 - **Old iPhones.** ONNX Runtime 1.24.1 to 1.30.0 do not start on iOS 16.4 to 17.4, so the version
   is fixed. `pins.json` says what would force an update. A weekly job asks for a look after 1 year,
-  or when the iPhone app no longer supports these versions.
+  or when the iPhone app no longer supports these versions. GitHub can stop a weekly job in a
+  repository with no commits, so each CI run also shows the warning.
+- **Memory of an iPhone.** iOS can end the worker and not tell the page. The companion must always
+  show a way to close the scan.
 
 ## One-way doors
 
-- The names of the error keys that `ai.py` raises: `scan_ai_failed`, `scan_ai_not_allowed`,
-  `ai_no_pictures`, `scan_no_text` and `scan_too_many_pictures`.
+- The keys of the notes and errors, which each companion translates. From the AI call:
+  `ai_not_chosen`, `ai_gone`, `ai_not_available`, `ai_cannot_read`, `ai_no_pictures`,
+  `scan_no_text`, `scan_no_title`, `scan_too_many_pictures`, `scan_ai_not_allowed` and
+  `scan_ai_failed`. From the queue: `scan_not_saved`, `scan_stopped`, `scan_no_photos`,
+  `scan_phone_only`, `scan_gone`, `scan_exists`, `scan_busy`, `scan_nothing_to_send` and
+  `scan_already_added`.
+- The results of `Camera.start`: `ok`, `insecure`, `denied`, `busy`, `missing`, `unsupported` and
+  `stopped`.
 - The module name `scan-kit-files` in the bundle of a companion.

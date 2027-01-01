@@ -8,5 +8,5 @@ import { scanKitFiles } from '../src/rollup-plugin.mjs';
 export default {
   input: 'web/e2e/app.ts',
   output: { dir: 'dist/e2e', format: 'es', chunkFileNames: 'chunks/[name]-[hash].js' },
-  plugins: [scanKitFiles(), nodeResolve({ browser: true }), typescript({ noEmit: false, outDir: 'dist/e2e' })],
+  plugins: [scanKitFiles(), nodeResolve({ browser: true }), typescript({ tsconfig: 'web/e2e/tsconfig.json', noEmit: false, outDir: 'dist/e2e' })],
 };

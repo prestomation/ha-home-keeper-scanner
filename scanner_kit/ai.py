@@ -1,6 +1,6 @@
 """Ask an AI entity of Home Assistant to fill in the form for a scanned item.
 
-This is the only module of the package that uses Home Assistant.
+This module and ``checked_store.py`` are the only ones that use Home Assistant.
 
 The call goes through the service ``ai_task.generate_data`` with the context of the
 user. It gives the AI no tools of Home Assistant: it never sets ``llm_api``. An AI
@@ -148,7 +148,8 @@ async def async_read(
     source: ScanPictures,
     user_id: str | None,
 ) -> dict[str, Any]:
-    """Ask the AI for the fields of 1 item. Each error is a :class:`ScanError`.
+    """Ask the AI for the fields of 1 item. Each error is a :class:`ScanError`, but an
+    AI integration that cancels its own work gives a ``CancelledError``.
 
     There is no time limit, because a large model at home can need very long. To stop
     the call, cancel the task.
@@ -186,6 +187,9 @@ async def async_read(
             raise ScanError("scan_ai_not_allowed") from err
         except Exception as err:
             # An AI integration can raise any error, also one of its provider.
-            _LOGGER.warning("%s did not read a scan", reader.entity_id, exc_info=True)
+            # Its text can have the text of the cover, so only the debug log has it.
+            name = type(err).__name__
+            _LOGGER.warning("%s did not read a scan: %s", reader.entity_id, name)
+            _LOGGER.debug("The error of %s", reader.entity_id, exc_info=True)
             raise ScanError("scan_ai_failed") from err
     return clean(form, (reply or {}).get("data"))

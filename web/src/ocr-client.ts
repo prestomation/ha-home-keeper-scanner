@@ -37,14 +37,19 @@ export class OcrClient {
 
   /** Read a picture. The worker takes the picture, so do not use it after this call. */
   async read(image: ImageBitmap, options: OcrOptions = {}): Promise<OcrResult> {
-    if (this.failed) image.close();
-    const reply = await this.ask({ kind: 'read', image, options }, [image]);
+    let reply: OcrReply;
+    try {
+      reply = await this.ask({ kind: 'read', image, options }, [image]);
+    } catch (err) {
+      // After a transfer this does nothing. Else it frees the picture.
+      image.close();
+      throw err;
+    }
     if (!('result' in reply)) throw new Error('The text worker gave no result');
     return reply.result;
   }
 
   close(): void {
-    this.worker.terminate();
     this.fail('The scan is closed');
   }
 
@@ -53,13 +58,20 @@ export class OcrClient {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.waiting.set(id, { resolve, reject });
-      this.worker.postMessage({ ...request, id }, transfer);
+      try {
+        this.worker.postMessage({ ...request, id }, transfer);
+      } catch (err) {
+        this.waiting.delete(id);
+        reject(err as Error);
+      }
     });
   }
 
   /** After this, each question gets the error at once. The caller makes a new client. */
   private fail(message: string): void {
-    this.failed ??= new Error(message);
+    if (this.failed) return;
+    this.failed = new Error(message);
+    this.worker.terminate();
     for (const call of this.waiting.values()) call.reject(this.failed);
     this.waiting.clear();
   }

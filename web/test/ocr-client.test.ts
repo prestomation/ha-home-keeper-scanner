@@ -13,7 +13,7 @@ class FakeWorker extends EventTarget {
   }
 }
 const files = { wasm: 'a', finder: 'b', reader: 'c', chars: 'd' };
-const image = {} as ImageBitmap;
+const image = { close: () => undefined } as ImageBitmap;
 const result = { lines: [], ms: 5, found: 0 };
 let worker: FakeWorker;
 let client: OcrClient;
@@ -57,11 +57,21 @@ describe('OcrClient', () => {
     expect(worker.terminate).toHaveBeenCalledOnce();
     worker.reply({ id: 1, result });
   });
+  it('frees a picture that the browser does not send', async () => {
+    const late = { close: vi.fn() };
+    worker.postMessage = () => {
+      throw new Error('detached');
+    };
+    await expect(client.read(late as unknown as ImageBitmap)).rejects.toThrow('detached');
+    expect(late.close).toHaveBeenCalledOnce();
+    client.close();
+  });
   it('gives the error at once after the worker stopped, and frees the picture', async () => {
     worker.dispatchEvent(new MessageEvent('messageerror'));
     const late = { close: vi.fn() };
     await expect(client.read(late as unknown as ImageBitmap)).rejects.toThrow('not readable');
     expect(late.close).toHaveBeenCalledOnce();
+    expect(worker.terminate).toHaveBeenCalledOnce();
     await expect(client.load(files)).rejects.toThrow('not readable');
     expect(worker.sent).toEqual([]);
     client.close();

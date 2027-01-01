@@ -132,6 +132,34 @@ describe('Camera', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(onFrame).toHaveBeenCalledTimes(2);
   });
+  it.each([['NotReadableError', 'busy'], ['NotFoundError', 'missing'], ['NotAllowedError', 'denied']])(
+    'tells why there is no camera: %s',
+    async (name, result) => {
+      media(() => Promise.reject(new DOMException('x', name)));
+      expect(await new Camera(async () => undefined).start()).toBe(result);
+    },
+  );
+  it('ends the wait for the permission when the user closes the scan', async () => {
+    media(() => new Promise(() => undefined));
+    const camera = new Camera(async () => undefined);
+    const start = camera.start();
+    camera.stop();
+    expect(await start).toBe('stopped');
+  });
+  it('goes on after an error in onFrame and in onState', async () => {
+    const onFrame = vi.fn(() => {
+      throw new Error('frame');
+    });
+    const onState = vi.fn(() => {
+      throw new Error('render');
+    });
+    const camera = new Camera(onFrame, 100, onState);
+    plays(camera);
+    await camera.start();
+    await vi.advanceTimersByTimeAsync(FROZEN_MS + 1000);
+    expect(onState).toHaveBeenCalledOnce();
+    expect(onFrame.mock.calls.length).toBeGreaterThan(20);
+  });
   it('asks for the back camera with no sound', async () => {
     const open = vi.fn(async (_: unknown) => ({ getVideoTracks: () => [track], getTracks: () => [track] }));
     media(open as unknown as () => Promise<unknown>);

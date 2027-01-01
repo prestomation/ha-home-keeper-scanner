@@ -30,7 +30,7 @@ async function answer(request: OcrRequest): Promise<OcrReply> {
     const start = performance.now();
     const loading = load(request.files);
     ocr = loading;
-    // After an error, a new "load" can try again.
+    // A model can load again after an error. The runtime cannot: that needs a new worker.
     loading.catch(() => {
       if (ocr === loading) ocr = undefined;
     });

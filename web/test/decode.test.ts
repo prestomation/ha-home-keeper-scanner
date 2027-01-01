@@ -34,7 +34,7 @@ describe('scripts', () => {
     expect(isMixedScript('THE 亿ATRIX')).toBe(true);
     expect(isMixedScript('千と千尋')).toBe(false);
     expect(isMixedScript('ab千と')).toBe(false);
-    for (const title of ['NARUTO -ナルト-', 'AKIRA アキラ', 'スター WARS EPISODE']) expect(isMixedScript(title)).toBe(false);
+    for (const title of ['NARUTO -ナルト-', 'AKIRA アキラ', 'スター WARS EPISODE', 'NARUTO ナルト1', 'ONE PIECE 第1巻', 'GHOST IN THE SHELL 攻殻機動隊2.0']) expect(isMixedScript(title)).toBe(false);
     for (const wrong of ['THE 亿 MATRIX', 'GLA亿亿IATOR', 'HEAT亿亿']) expect(isMixedScript(wrong)).toBe(true);
     expect(isMixedScript('The Matrix')).toBe(false);
   });
