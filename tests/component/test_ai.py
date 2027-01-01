@@ -18,8 +18,8 @@ from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.setup import async_setup_component
 
 from scanner_kit.ai import (
-    HAS_FORMS,
     ScanPictures,
+    accepts,
     async_read,
     find,
     preferred,
@@ -34,8 +34,10 @@ except ImportError:
     # The harness for an old Home Assistant.
     from pytest_homeassistant_custom_component import common
 
-if not HAS_FORMS:
-    pytest.skip("AI tasks have no forms before 2025.8", allow_module_level=True)
+if not accepts("structure"):
+    pytest.skip(
+        "The AI tasks of this Home Assistant take no form", allow_module_level=True
+    )
 
 DOMAIN = "home_keeper_example"
 ENTITY = "ai_task.fake"
@@ -265,3 +267,21 @@ async def test_the_reader_follows_the_home(hass: HomeAssistant, fake: FakeAI) ->
 async def test_a_home_with_no_ai(hass: HomeAssistant) -> None:
     assert preferred(hass) is None
     assert find(hass, ENTITY) is None
+
+
+async def test_home_assistant_gets_the_user(
+    hass: HomeAssistant, fake: FakeAI, source: ScanPictures
+) -> None:
+    """The newest Home Assistant checks the user also by itself."""
+    await hass.auth.async_create_user("the first user is the owner")
+    viewer = await hass.auth.async_create_user("v", group_ids=[GROUP_ID_READ_ONLY])
+    calls = []
+    hass.bus.async_listen("call_service", lambda e: calls.append(e.context.user_id))
+    with patch("scanner_kit.ai._check_user"):
+        if accepts("context"):
+            await refused("scan_ai_not_allowed", hass, source, user_id=viewer.id)
+            assert fake.tasks == []
+        else:
+            await read(hass, source, user_id=viewer.id)
+    await hass.async_block_till_done()
+    assert calls == [viewer.id]

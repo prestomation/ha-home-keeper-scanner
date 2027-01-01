@@ -32,7 +32,9 @@ source that knows a picture only during the call. It has no web address and an e
 scanner gives the AI no tools of Home Assistant. An entity can have tools of its provider, such as
 a web search, so the setting tells the admin to choose an entity without them.
 
-An AI task takes a form and pictures from Home Assistant 2025.8. Before that, the phone reads.
+`ai.py` asks for each feature and never for a version: the integration `ai_task`, a form, pictures.
+With no form, the phone reads. With no pictures, the AI gets the text that the phone read. So the
+scanner needs no newer Home Assistant than its companion.
 
 **Runner.** `runner.py` sends the rows of the queue. It saves the queue before each request, so a
 crash never sends a row 2 times. If the save fails, the row gets the note `scan_not_saved`, nothing

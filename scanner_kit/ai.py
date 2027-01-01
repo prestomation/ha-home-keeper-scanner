@@ -18,6 +18,7 @@ import logging
 import secrets
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from inspect import signature
 from pathlib import Path
 from typing import Any
 
@@ -33,20 +34,16 @@ from homeassistant.components.media_source import (
 from homeassistant.const import (
     ATTR_FRIENDLY_NAME,
     ATTR_SUPPORTED_FEATURES,
-    MAJOR_VERSION,
-    MINOR_VERSION,
     STATE_UNAVAILABLE,
 )
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import Unauthorized
 
 from .extract import Form, ScanError, clean, instructions, structure
-from .readers import AI, AiEntity, Choice, Reader, choose
+from .readers import AI, SUPPORT_ATTACHMENTS, AiEntity, Choice, Reader, choose
 
 _LOGGER = logging.getLogger(__name__)
 MAX_PICTURES = 3
-#: An AI task takes a form and pictures from Home Assistant 2025.8.
-HAS_FORMS = (MAJOR_VERSION, MINOR_VERSION) >= (2025, 8)
 _MIME = "image/jpeg"
 
 
@@ -95,17 +92,33 @@ class ScanPictures(MediaSource):
         )
 
 
+def accepts(name: str) -> bool:
+    """True if the AI tasks of this Home Assistant take this argument.
+
+    Ask for the feature and not for a version: an old one has no form or no pictures.
+    """
+    try:
+        from homeassistant.components.ai_task import async_generate_data
+    except ImportError:
+        return False
+    return name in signature(async_generate_data).parameters
+
+
 @callback
 def find(hass: HomeAssistant, entity_id: str) -> AiEntity | None:
     """What Home Assistant knows about an AI entity now."""
     if (state := hass.states.get(entity_id)) is None:
         return None
     features = int(state.attributes.get(ATTR_SUPPORTED_FEATURES) or 0)
+    if not accepts("structure"):
+        features = 0
+    elif not accepts("attachments"):
+        features &= ~SUPPORT_ATTACHMENTS
     return AiEntity(
         entity_id,
         state.attributes.get(ATTR_FRIENDLY_NAME) or entity_id,
         state.state != STATE_UNAVAILABLE,
-        features if HAS_FORMS else 0,
+        features,
     )
 
 

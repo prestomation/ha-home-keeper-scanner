@@ -22,7 +22,8 @@ jobs:
       - run: pytest
 
   # The oldest Home Assistant of Library, one in the middle and the newest. In the
-  # oldest, an AI task has no form, so there the scanner must use the phone.
+  # oldest, an AI task takes no form, so there the scanner must use the phone. This list
+  # never makes a companion need a newer version.
   home-assistant:
     runs-on: ubuntu-latest
     strategy:
