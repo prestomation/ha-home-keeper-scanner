@@ -309,14 +309,16 @@ def type_title(queue: Queue, row_id: str, title: str, now: float) -> Queue:
     """The user typed the title, so the row has a result and it is sure.
 
     The other fields of the reading that the user saw stay. A row that waits does not go
-    to the AI. The answer of an open request is kept.
+    to the AI. The answer of an open request is kept. The field ``typed`` is for the
+    companion, which can mark the title in the item.
     """
     row = find(queue, row_id)
     if row.state == DONE:
         raise QueueError("scan_gone")
     before = row.reading or Reading(by="", at=now, fields={})
     fields = {k: v for k, v in before.fields.items() if k != "titles"}
-    reading = replace(before, at=now, fields=fields | {"title": title, "certainty": 1})
+    fields |= {"title": title, "certainty": 1.0, "typed": ["title"]}
+    reading = replace(before, at=now, fields=fields)
     readings = (*row.readings, reading)
     row = replace(row, readings=readings, shown=len(readings) - 1, changed=now)
     return _put(queue, replace(row, state=READY, note=""))

@@ -641,7 +641,7 @@ def test_a_typed_title() -> None:
     got = q.find(queue, "a")
     assert (got.state, got.shown, got.changed) == (q.READY, 0, 5)
     assert got.reading == q.Reading(
-        by="", at=5, fields={"title": "Heat", "certainty": 1}
+        by="", at=5, fields={"title": "Heat", "certainty": 1, "typed": ["title"]}
     )
     queue, sent_row = q.start(queue, "r1", 6)
     assert sent_row is not None
@@ -655,7 +655,14 @@ def test_a_typed_title() -> None:
     reading = q.find(queue, "b").reading
     assert reading is not None
     assert (reading.by, reading.name) == (q.BY_AI, "Big model")
-    assert reading.fields == {"title": "Heat", "year": 1995, "certainty": 1}
+    assert reading.fields == {
+        "title": "Heat",
+        "year": 1995,
+        "certainty": 1,
+        "typed": ["title"],
+    }
+    assert reading.at == 10
+    assert q.find(queue, "b").shown == 2
     assert q.problems(queue) == []
     assert load(dump(queue)) == queue
 

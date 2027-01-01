@@ -32,7 +32,8 @@ def rows(queue: q.Queue, form: Form, now: float) -> list[dict[str, Any]]:
 def _row(queue: q.Queue, form: Form, row: q.Row, now: float) -> dict[str, Any]:
     reading = row.reading
     fields = dict(reading.fields) if reading else {}
-    fields.pop("titles", None)
+    for name in ("titles", "typed"):
+        fields.pop(name, None)
     return {
         "id": row.id,
         "state": row.state,

@@ -91,7 +91,7 @@ def test_the_choices_of_a_phone_reading() -> None:
         return view.rows(queue, FORM, 1)[0]
 
     off = Reader()
-    both = (phone(title="Salt", titles=["Angelina", "Pepper"]),)
+    both = (phone(title="Salt", titles=["Angelina", "Pepper"], typed=[]),)
     item = row("a", reader=off, readings=both)
     got = one(item)
     assert got["fields"] == {"title": "Salt"}
