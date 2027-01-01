@@ -2,8 +2,8 @@
 
 const CJK = /[\u3040-\u30ff\u3400-\u9fff]/g;
 const WHOLE_WORD = /(^|[^\p{L}])[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]{2,}($|[^\p{L}])/u;
-/** The number of a volume, as in "ONE PIECE 第1巻". */
-const VOLUME = /第\d+[巻集話部回]/;
+/** The number of a volume or a season, as in "ONE PIECE 第1巻". */
+const VOLUME = /第\s*[\d０-９]+\s*[巻卷集話话部回期季章版]/;
 
 export interface Reading {
   text: string;

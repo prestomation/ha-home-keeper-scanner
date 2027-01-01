@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -283,6 +284,144 @@ def test_an_ai_that_cancels_its_own_work_does_not_block_the_line() -> None:
         await settle()
         assert home.state("a") == (q.FAILED, "scan_ai_failed")
         assert home.asked == ["a", "b"]
+
+    run(body)
+
+
+def test_an_ai_that_cancels_the_task_does_not_block_the_line() -> None:
+    async def body() -> None:
+        home = Home()
+        read = home.runner._read
+
+        async def odd(item: q.Row) -> Any:
+            if item.id == "a":
+                task = asyncio.current_task()
+                assert task is not None
+                task.cancel()
+            return await read(item)
+
+        home.runner._read = odd
+        await home.add("a", "b")
+        assert home.state("a") == (q.FAILED, "scan_ai_failed")
+        assert home.asked[-1] == "b"
+
+    run(body)
+
+
+def test_close_saves_an_answer_again_after_an_error() -> None:
+    async def body() -> None:
+        home = Home()
+        await home.add("a")
+        save, home.runner._save = home.runner._save, full
+        await home.end("a", {"title": "Heat"})
+        home.runner._save = save
+        await home.runner.close()
+        assert q.find(home.saved[-1], "a").state == q.READY
+
+    run(body)
+
+
+def test_close_keeps_an_answer_that_came_just_now() -> None:
+    async def body() -> None:
+        home = Home()
+        await home.add("a")
+        home.open["a"].set_result({"title": "Heat"})
+        await home.runner.close()
+        assert q.find(home.saved[-1], "a").state == q.READY
+
+    run(body)
+
+
+def test_a_time_limit_of_close_does_not_cut_a_save() -> None:
+    async def body() -> None:
+        home = Home()
+        await home.add("a")
+        save, go = home.runner._save, asyncio.Event()
+
+        async def slow(queue: q.Queue) -> None:
+            await go.wait()
+            await save(queue)
+
+        home.runner._save = slow
+        await home.end("a", {"title": "Heat"})
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(home.runner.close(), 0.01)
+        go.set()
+        await settle()
+        assert q.find(home.saved[-1], "a").state == q.READY
+
+    run(body)
+
+
+def test_after_1_failed_row_the_line_goes_on_if_the_store_works() -> None:
+    async def body() -> None:
+        home = Home()
+        save, left = home.runner._save, 2
+
+        async def twice(queue: q.Queue) -> None:
+            nonlocal left
+            if left:
+                left -= 1
+                await full(queue)
+            await save(queue)
+
+        home.runner._save = twice
+        queue = q.add(q.add(home.runner.queue, row("a")), row("b"))
+        with pytest.raises(OSError, match="no space"):
+            await home.runner.put(queue)
+        await settle()
+        assert home.state("a") == (q.FAILED, "scan_not_saved")
+        assert home.asked == ["b"]
+
+    run(body)
+
+
+def test_a_row_that_is_deleted_during_the_save_is_not_sent() -> None:
+    async def body() -> None:
+        home = Home()
+        save, go = home.runner._save, asyncio.Event()
+
+        async def slow(queue: q.Queue) -> None:
+            await go.wait()
+            await save(queue)
+
+        home.runner._save = slow
+        adding = asyncio.ensure_future(home.add("a", "b"))
+        await settle()
+        queue, _ = q.remove(home.runner.queue, "a")
+        deleting = asyncio.ensure_future(home.runner.put(queue))
+        await settle()
+        go.set()
+        await asyncio.gather(adding, deleting)
+        await settle()
+        assert home.asked == ["b"]
+        assert home.runner.queue.open == ()
+
+    run(body)
+
+
+def test_a_failed_save_after_a_stop_makes_no_noise() -> None:
+    async def body() -> None:
+        noise: list[Any] = []
+        loop = asyncio.get_running_loop()
+        loop.set_exception_handler(lambda _, context: noise.append(context))
+        home = Home()
+        go = asyncio.Event()
+
+        async def slow(queue: q.Queue) -> None:
+            await go.wait()
+            await full(queue)
+
+        home.runner._save = slow
+        adding = asyncio.ensure_future(home.add("a"))
+        await settle()
+        stopping = asyncio.ensure_future(home.runner.stop("r1"))
+        await settle()
+        go.set()
+        await asyncio.gather(adding, stopping, return_exceptions=True)
+        await settle()
+        gc.collect()
+        assert noise == []
 
     run(body)
 

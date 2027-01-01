@@ -37,9 +37,10 @@ With no form, the phone reads. With no pictures, the AI gets the text that the p
 scanner needs no newer Home Assistant than its companion.
 
 **Runner.** `runner.py` sends the rows of the queue. It saves the queue before each request, so a
-crash never sends a row 2 times. If the save fails, the row gets the note `scan_not_saved`, nothing
-goes to the AI, and the next change of the queue tries again. 1 save runs at a time, and a stop
-does not cut it. A stop by the user cancels the call. `close` saves an answer that is already there.
+crash never sends a row 2 times. If that save fails, the row gets the note `scan_not_saved`, its
+request does not go to the AI, and the next change of the queue tries again. 1 save runs at a
+time, and a stop does not cut it. A stop by the user cancels the call. `close` saves an answer that
+is already there.
 
 **Save.** The `Store` of Home Assistant only logs a full disk. `checked_store.py` has a `Store` that
 raises, so the runner knows. The companion must use it for the queue.

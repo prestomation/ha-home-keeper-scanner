@@ -83,3 +83,19 @@ async def test_home_assistant_stops(
         await store.async_save({"n": 1})
     hass.set_state(CoreState.running)
     await store.async_save({"n": 1})
+
+
+async def test_a_migration_loads_also_if_it_cannot_be_saved(
+    store: CheckedStore[dict[str, Any]],
+) -> None:
+    await store.async_save({"n": 1})
+
+    class Newer(CheckedStore[dict[str, Any]]):
+        async def _async_migrate_func(self, major: int, minor: int, old: Any) -> Any:
+            return old | {"new": True}
+
+    newer = Newer(store.hass, 2, "scans")
+    with patch.object(Store, "_async_write_data", side_effect=WriteError("no space")):
+        assert await newer.async_load() == {"n": 1, "new": True}
+        with pytest.raises(NotSaved):
+            await newer.async_save({"n": 2})

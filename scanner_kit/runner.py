@@ -47,7 +47,7 @@ class Runner:
         self._new_id = new_id
         self._limit = limit
         self._requests: dict[str, asyncio.Task[None]] = {}
-        self._work: set[asyncio.Task[None]] = set()
+        self._work: set[asyncio.Task[Any]] = set()
         self._lock = asyncio.Lock()
         self._saved: q.Queue | None = None
         self._closed = False
@@ -80,10 +80,15 @@ class Runner:
         An answer that is already there is saved before this ends.
         """
         self._closed = True
+        # An answer that came just now gets its turn.
+        await asyncio.sleep(0)
         for task in self._requests.values():
             task.cancel()
         while self._work:
-            await asyncio.gather(*self._work, return_exceptions=True)
+            # Not ``gather``: it cancels the saves if somebody cancels ``close``.
+            await asyncio.wait(self._work)
+        if err := await self._write():
+            self._not_saved(err)
 
     def _send(self) -> None:
         while not self._closed:
@@ -93,7 +98,7 @@ class Runner:
                 return
             self._requests[request_id] = self._spawn(self._run(request_id, row))
 
-    def _spawn(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+    def _spawn[T](self, work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
         task = asyncio.ensure_future(work)
         self._work.add(task)
         task.add_done_callback(self._work.discard)
@@ -106,32 +111,42 @@ class Runner:
             self._changed(self.queue)
         except Exception:
             _LOGGER.exception("A listener of the scan queue failed")
-        await asyncio.shield(saving)
+        if err := await asyncio.shield(saving):
+            raise err
 
-    async def _write(self) -> None:
-        """Save the newest queue. The order is fixed, so an old queue never wins."""
+    async def _write(self) -> Exception | None:
+        """Save the newest queue. The order is fixed, so an old queue never wins.
+
+        It returns an error, because after a cancel nobody waits for this task.
+        """
         async with self._lock:
             queue = self.queue
             if queue is not self._saved:
-                await self._save(queue)
+                try:
+                    await self._save(queue)
+                except Exception as err:
+                    return err
                 self._saved = queue
+        return None
 
     async def _run(self, request_id: str, row: q.Row) -> None:
         # Save first. After a crash, the row is then stopped and not sent again.
-        try:
-            await asyncio.shield(self._spawn(self._write()))
-        except Exception as err:
+        if err := await asyncio.shield(self._spawn(self._write())):
             self._not_saved(err)
-            await self._end(request_id, "scan_not_saved", go_on=False)
+            await self._end(request_id, "scan_not_saved")
+            return
+        if not any(r.request and r.request.id == request_id for r in self.queue.rows):
+            # The user deleted the row during the save, so its picture stays here.
+            await self._end(request_id, "scan_stopped")
             return
         try:
             fields = await self._read(row)
         except ScanError as err:
             await self._end(request_id, err.key)
         except asyncio.CancelledError:
-            # An AI integration can cancel its own work. That is an error, not a stop.
-            task = asyncio.current_task()
-            if task is None or task.cancelling():
+            # An AI integration can cancel its own work. That is an error, not a stop:
+            # ``close`` and ``stop`` tell the runner before they cancel.
+            if self._closed or request_id not in self._requests:
                 raise
             await self._end(request_id, "scan_ai_failed")
         except Exception as err:
@@ -141,9 +156,7 @@ class Runner:
         else:
             await self._end(request_id, fields)
 
-    async def _end(
-        self, request_id: str, result: str | Mapping[str, Any], *, go_on: bool = True
-    ) -> None:
+    async def _end(self, request_id: str, result: str | Mapping[str, Any]) -> None:
         """Keep the fields or the error of a request. Then send the next row."""
         self._requests.pop(request_id, None)
         if isinstance(result, str):
@@ -151,9 +164,9 @@ class Runner:
         else:
             self.queue = q.answer(self.queue, request_id, result, self._now())
         try:
+            # If this save fails, no row is sent, so the others do not fail also.
             await self._keep()
-            if go_on:
-                await self.put(self.queue)
+            await self.put(self.queue)
         except Exception as err:
             # The next ``put`` saves again and sends the next row.
             self._not_saved(err)
