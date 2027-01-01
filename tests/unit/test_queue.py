@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import MappingProxyType
 from typing import Any
 
@@ -522,6 +523,19 @@ def test_1_damaged_row_does_not_stop_the_others() -> None:
     ]
     assert got.rows[0].photos == queue.rows[0].photos
     assert q.problems(got) == []
+
+
+def test_damaged_requests_and_times_do_not_stop_the_rows() -> None:
+    queue = filled(row("a"))
+    good = q.Request(id="r", started=1, reader=PICTURES)
+    queue = replace(queue, open=(good,), times={"ai_task.a": (2.0, 3.0)})
+    data = dump(queue)
+    (stored,) = data["open"]
+    wrong: list[Any] = [{"id": "x", "started": 1}, {"reader": {}}, 5, None]
+    times = data["times"] | {"b": 5, "c": ["x"], "d": None}
+    assert load(data | {"open": [*wrong, stored], "times": times}) == queue
+    odd = data["rows"][0] | {"id": "z", "state": "ready", "shown": "x"}
+    assert load(data | {"rows": [odd, *data["rows"]]}) == queue
 
 
 def test_a_mapping_of_another_type_can_be_stored() -> None:

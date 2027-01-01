@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, fields, replace
 from typing import Any
 
@@ -53,19 +53,35 @@ def dump(queue: Queue) -> dict[str, Any]:
 def load(data: Mapping[str, Any] | None) -> Queue:
     """The queue from plain data. No data is an empty queue.
 
-    1 damaged row must not stop the others. A row that breaks a rule of the queue is
-    stopped, so the user can send it again. A row that has no meaning is left out.
+    1 damaged entry must not stop the others. A row that breaks a rule of the queue is
+    stopped, so the user can send it again. An entry that has no meaning is left out.
     """
     if not data:
         return Queue()
     if data.get("format", FORMAT) > FORMAT:
         raise NewerFormat(data["format"])
-    found = [_row(row) for row in data.get("rows", ())]
+    found = _each(_row, data.get("rows", ()))
     return Queue(
         rows=tuple(row for row in found if row),
-        times={key: tuple(value) for key, value in data.get("times", {}).items()},
-        open=tuple(_request(r) for r in data.get("open", ())),
+        times=dict(_each(_times, data.get("times", {}).items())),
+        open=tuple(_each(_request, data.get("open", ()))),
     )
+
+
+def _each[A, T](make: Callable[[A], T], entries: Iterable[A]) -> list[T]:
+    """Make each entry, and leave out an entry that is damaged."""
+    out = []
+    for entry in entries:
+        try:
+            out.append(make(entry))
+        except (TypeError, KeyError, ValueError, AttributeError):
+            continue
+    return out
+
+
+def _times(entry: tuple[str, Any]) -> tuple[str, tuple[float, ...]]:
+    key, value = entry
+    return key, tuple(float(seconds) for seconds in value)
 
 
 def _make[T](cls: type[T], data: Mapping[str, Any], **parts: Any) -> T:
@@ -79,17 +95,14 @@ def _request(data: Mapping[str, Any]) -> Request:
 
 
 def _row(data: Mapping[str, Any]) -> Row | None:
-    try:
-        row = _make(
-            Row,
-            data,
-            photos=tuple(_make(Photo, p) for p in data.get("photos", ())),
-            readings=tuple(_make(Reading, r) for r in data.get("readings", ())),
-            reader=_make(Reader, data.get("reader", {})),
-            request=_request(data["request"]) if data.get("request") else None,
-        )
-    except (TypeError, KeyError, AttributeError):
-        return None
+    row = _make(
+        Row,
+        data,
+        photos=tuple(_make(Photo, p) for p in data.get("photos", ())),
+        readings=tuple(_make(Reading, r) for r in data.get("readings", ())),
+        reader=_make(Reader, data.get("reader", {})),
+        request=_request(data["request"]) if data.get("request") else None,
+    )
     if not problems(Queue(rows=(row,))):
         return row
     return None if row.state == DONE else stopped(row)
