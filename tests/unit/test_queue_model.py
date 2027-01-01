@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import (
@@ -113,6 +114,11 @@ class Scans(RuleBasedStateMachine):
         except q.QueueError:
             row = self.row(row_id)
             assert row is None or row.state == q.DONE
+            return
+        row = self.row(row_id)
+        assert row is not None
+        assert row.reading is not None
+        assert (row.state, row.reading.fields["title"]) == (q.READY, "Typed")
 
     @rule(row_id=rows, pick=st.integers(0, 3))
     def look(self, row_id: str, pick: int) -> None:
@@ -355,6 +361,7 @@ class Scans(RuleBasedStateMachine):
     def estimates_make_sense(self) -> None:
         for row in getattr(self, "queue", q.Queue()).rows:
             guess = q.estimate(self.queue, row.id, self.now)
+            assert q.estimates(self.queue, self.now)[row.id] == pytest.approx(guess)
             assert guess is None or guess >= 0
 
 

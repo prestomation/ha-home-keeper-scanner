@@ -72,6 +72,9 @@ letters gets normal ones. The phone cannot say how sure it is, so each of its re
 certainty, and comes before the sure ones in the summary. `view.rows` gives the other titles as the
 choices of the row, and `view.chosen` gives the title of the one that the user took.
 
+**A typed title.** `queue.type_title` adds a sure reading. A later answer of an AI keeps that title
+and adds only the other fields.
+
 **Count a reading.** `frames.FrameGate` gives a text when 2 readings agree. Numbers must be the
 same, also as words, so "Season Two" counts after "Season One". "Aliens" after "Alien" looks like
 a wrong letter, so the user takes it with the camera button.

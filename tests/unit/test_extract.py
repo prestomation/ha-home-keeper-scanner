@@ -30,6 +30,7 @@ from scanner_kit.extract import (
     instructions,
     other_home,
     structure,
+    typed_title,
     valid_barcode,
 )
 
@@ -278,6 +279,13 @@ def test_an_item_of_another_companion() -> None:
         ("SPIDER-MAN 2", "Spider-Man 2"),
         ("ÉTÉ 1917", "Été 1917"),
         ("eXistenZ", "eXistenZ"),
+        ("DİZİ", "Dizi"),
+        ("E\u0301TE\u0301", "Été"),
+        ("VI ÄR BÄST", "Vi Är Bäst"),
+        ("HENRY VI", "Henry VI"),
+        ("II", "II"),
+        ("O'BRIEN", "O'Brien"),
+        ("I'LL SLEEP", "I'll Sleep"),
         ("千と千尋", "千と千尋"),
     ],
 )
@@ -285,6 +293,13 @@ def test_a_title_of_the_phone_gets_normal_letters(text: str, title: str) -> None
     fields = from_phone(SCAN_FORM, [text])
     assert fields is not None
     assert fields["title"] == title
+
+
+def test_a_typed_title() -> None:
+    assert typed_title("  Heat\n2 ") == "Heat 2"
+    assert len(typed_title("x" * 900)) == MAX_TITLE
+    for bad in ("", "  ", "--", None):
+        assert typed_title(bad) == ""
 
 
 def test_the_reading_of_the_phone() -> None:

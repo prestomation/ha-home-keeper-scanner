@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
+import pytest
+
 from scanner_kit import queue as q
 from scanner_kit import view
 from scanner_kit.extract import Form, Kind
@@ -53,7 +57,7 @@ def test_the_rows() -> None:
         "left": None,
         "hold": 0.0,
         "later": 0,
-        "choices": [],
+        "choices": [{"id": "0:0", "title": "Salt", "sub": ""}],
     }
     assert (b["state"], b["request_id"], b["passed"]) == ("reading", "r2", 7)
     assert (b["fields"], b["certainty"], b["by"]) == ({}, 0, "")
@@ -74,6 +78,7 @@ def test_a_late_result_and_a_row_that_is_done() -> None:
 def test_the_reader() -> None:
     assert view.reader(Choice(AI)) == {
         "ai": True,
+        "id": "ai_task.big",
         "name": "Big model",
         "pictures": True,
         "problem": "",
@@ -96,18 +101,32 @@ def test_the_choices_of_a_phone_reading() -> None:
     got = one(item)
     assert got["fields"] == {"title": "Salt"}
     assert got["choices"] == [
-        {"id": "0", "title": "Salt", "sub": ""},
-        {"id": "1", "title": "Angelina", "sub": ""},
-        {"id": "2", "title": "Pepper", "sub": ""},
+        {"id": "0:0", "title": "Salt", "sub": ""},
+        {"id": "0:1", "title": "Angelina", "sub": ""},
+        {"id": "0:2", "title": "Pepper", "sub": ""},
     ]
     shown = q.find(q.add(q.Queue(), item), "a")
-    assert view.chosen(shown, "2") == "Pepper"
+    assert view.chosen(shown, "0:2") == "Pepper"
     assert view.chosen(shown, None) is None
-    assert view.chosen(shown, "3") is None
-    # There is nothing to choose, or the row is an item of the library.
-    assert (
-        one(row("b", reader=off, readings=(phone(title="Salt", titles=[]),)))["choices"]
-        == []
-    )
+    # A choice of an old screen, after another reading came.
+    newer = replace(shown, readings=(*both, phone(title="Haet")), shown=1)
+    for item, choice in ((shown, "0:3"), (shown, ""), (newer, "0:0")):
+        with pytest.raises(q.QueueError) as err:
+            view.chosen(item, choice)
+        assert err.value.key == "scan_changed"
+    assert view.chosen(newer, "1:0") == "Haet"
+    # A row with 1 title still has its id. An item of the library has no choices.
+    (only,) = one(row("b", reader=off, readings=(phone(title="Salt", titles=[]),)))[
+        "choices"
+    ]
+    assert only == {"id": "0:0", "title": "Salt", "sub": ""}
     assert one(row("c", reader=off, readings=both, item_id="i"))["choices"] == []
     assert one(row("d", reader=off))["choices"] == []
+
+
+def test_a_typed_title_says_nothing_about_the_kind() -> None:
+    fields = {"title": "Salt", "kind": "book", "certainty": 0.9}
+    for more, home in (({}, "library"), ({"typed": ["title"]}, "")):
+        reading = q.Reading(by=q.BY_AI, at=1, fields=fields | more)
+        queue = q.add(q.Queue(), row("a", reader=Reader(), readings=(reading,)))
+        assert view.rows(queue, FORM, 1)[0]["other_home"] == home

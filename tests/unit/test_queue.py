@@ -219,6 +219,30 @@ def test_remove_gives_the_photos_of_a_row_with_no_item() -> None:
         q.remove(queue, "c")
 
 
+def test_a_photo_for_a_row_that_waits_has_its_own_reader() -> None:
+    queue = filled(row(readings=(phone(),)))
+    got = q.find(q.add_photo(queue, "a", BACK, "back", ON_PHONE, 2), "a")
+    assert (got.state, got.note, len(got.photos)) == (q.READY, "", 2)
+    other = replace(PICTURES, entity_id="ai_task.other")
+    got = q.find(q.add_photo(queue, "a", BACK, "back", other, 2), "a")
+    assert (got.state, got.reader) == (q.WAITING, other)
+    bare = filled(row(texts={}))
+    got = q.find(q.add_photo(bare, "a", BACK, "", TEXT, 2), "a")
+    assert (got.state, got.note) == (q.FAILED, "")
+
+
+def test_an_answer_during_the_save_of_a_confirm() -> None:
+    queue = sent(row(readings=(phone(),)))
+    same = q.confirmed(queue, "a", "i1", 12, 1)
+    assert same == q.confirm(queue, "a", "i1", 12)
+    late = q.answer(queue, "r1", {"title": "Heat"}, 11)
+    got = q.find(q.confirmed(late, "a", "i1", 12, 1), "a")
+    assert (got.state, got.item_id, got.shown, got.changed) == (q.READY, "i1", 1, 12)
+    assert q.confirmed(late, "a", "i1", 12, 2).rows == ()
+    failed = q.fail(queue, "r1", "scan_ai_failed", 11)
+    assert q.confirmed(failed, "a", "i1", 12, 1).rows == ()
+
+
 def test_read_again() -> None:
     queue, row_id = q.read_again(q.Queue(), row("a", item_id="i1"))
     assert row_id == "a"
@@ -575,7 +599,7 @@ def test_the_back_goes_with_a_row_that_waits() -> None:
     got = q.find(queue, "a")
     assert [p.side for p in got.photos] == ["cover", "back"]
     assert got.texts == {"cover": "HEAT", "back": "text"}
-    assert (got.state, got.reader, got.changed) == (q.WAITING, PICTURES, 1)
+    assert (got.state, got.reader, got.changed) == (q.WAITING, TEXT, 1)
     again = q.Photo(file="new.jpg", side="back")
     queue = q.add_photo(queue, "a", again, "", TEXT, 2)
     assert q.find(queue, "a").photos[1:] == (again,)
@@ -665,6 +689,31 @@ def test_a_typed_title() -> None:
     assert q.find(queue, "b").shown == 2
     assert q.problems(queue) == []
     assert load(dump(queue)) == queue
+
+
+def test_a_typed_title_stays_when_an_answer_comes() -> None:
+    queue = q.type_title(sent(row()), "a", "Heat", 11)
+    got = q.find(q.answer(queue, "r1", {"title": "Haet", "year": 1995}, 12), "a")
+    assert got.readings[1].fields == {
+        "title": "Heat",
+        "certainty": 1,
+        "typed": ["title"],
+        "year": 1995,
+    }
+
+
+def test_a_later_answer_is_not_lost_after_a_typed_title() -> None:
+    queue = sent(row(readings=(phone(),)))
+    queue = q.show(q.type_title(queue, "a", "Haet", 11), "a", 0, 11)
+    queue = q.answer(queue, "r1", {"title": "Heat", "year": 1995}, 12)
+    got = q.find(q.type_title(queue, "a", "Heat!", 13), "a")
+    assert [r.fields["title"] for r in got.readings] == [
+        "Phone",
+        "Heat!",
+        "Haet",
+        "Heat",
+    ]
+    assert got.shown == 1
 
 
 def test_a_typed_title_takes_the_note_away() -> None:

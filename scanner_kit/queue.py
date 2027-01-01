@@ -194,8 +194,9 @@ def add_photo(
 ) -> Queue:
     """The user took 1 more photo of the item, such as the back.
 
-    A row that waits goes to the AI now with all its photos. A row that has a result
-    goes to the AI again, because the user asked for it with this photo.
+    A row that waits goes to ``reader`` now with all its photos, and to no AI if that is
+    the phone. A row that has a result goes to the AI again, because the user asked for
+    it with this photo.
 
     A row with an open request keeps the photo and does not ask again, but its answer
     then gets the note ``scan_new_photo``. The same photo counts 1 time.
@@ -211,8 +212,12 @@ def add_photo(
     if request is not None and request.reader.pictures:
         request = replace(request, missed=True)
     row = replace(row, photos=photos, texts=texts, changed=now, hold=0, request=request)
+    if row.state == WAITING:
+        send = reader.is_ai and _can_send(row, reader)
+        row = replace(row, reader=reader) if send else _settle(row, "")
+        return _put(queue, row)
     queue = _put(queue, row)
-    if row.state == WAITING or row.request is not None or not reader.is_ai:
+    if row.request is not None or not reader.is_ai:
         return queue
     return send_again(queue, row_id, reader, now)
 
@@ -309,8 +314,9 @@ def type_title(queue: Queue, row_id: str, title: str, now: float) -> Queue:
     """The user typed the title, so the row has a result and it is sure.
 
     The other fields of the reading that the user saw stay. A row that waits does not go
-    to the AI. The answer of an open request is kept. The field ``typed`` is for the
-    companion, which can mark the title in the item.
+    to the AI. The answer of an open request is kept, and a later reading still counts
+    as not seen. The field ``typed`` is for the companion, which can mark the title in
+    the item. ``extract.typed_title`` checks the title first.
     """
     row = find(queue, row_id)
     if row.state == DONE:
@@ -319,8 +325,9 @@ def type_title(queue: Queue, row_id: str, title: str, now: float) -> Queue:
     fields = {k: v for k, v in before.fields.items() if k != "titles"}
     fields |= {"title": title, "certainty": 1.0, "typed": ["title"]}
     reading = replace(before, at=now, fields=fields)
-    readings = (*row.readings, reading)
-    row = replace(row, readings=readings, shown=len(readings) - 1, changed=now)
+    at = row.shown + 1 if row.reading else len(row.readings)
+    readings = (*row.readings[:at], reading, *row.readings[at:])
+    row = replace(row, readings=readings, shown=at, changed=now)
     return _put(queue, replace(row, state=READY, note=""))
 
 
@@ -345,6 +352,21 @@ def confirm(queue: Queue, row_id: str, item_id: str, now: float) -> Queue:
     if row.request is None:
         return _drop(queue, [row_id])
     return _put(queue, replace(row, state=DONE, item_id=item_id, changed=now))
+
+
+def confirmed(
+    queue: Queue, row_id: str, item_id: str, now: float, readings: int
+) -> Queue:
+    """Like :func:`confirm`, when the item is already saved.
+
+    ``readings`` is the number of readings that the row had when the user confirmed it.
+    An answer that came during the save is a proposal for the item, so it is not lost.
+    """
+    row = find(queue, row_id)
+    if row.request is None and len(row.readings) > readings:
+        row = replace(row, item_id=item_id, shown=len(row.readings) - 1, changed=now)
+        return _put(queue, row)
+    return confirm(queue, row_id, item_id, now)
 
 
 def remove(queue: Queue, row_id: str) -> tuple[Queue, tuple[str, ...]]:
@@ -439,6 +461,10 @@ def answer(
         return _without(queue, request_id)
     row, request = found
     reader = request.reader
+    mine = row.reading.fields if row.reading else {}
+    if mine.get("typed"):
+        # The user typed the title, so the answer only adds the other fields.
+        fields = {**fields, **{k: mine[k] for k in ("title", "certainty", "typed")}}
     reading = Reading(
         by=BY_AI,
         at=now,
@@ -513,6 +539,23 @@ def estimate(queue: Queue, row_id: str, now: float) -> float | None:
     waiting = [r for r in queue.rows if r.state == WAITING]
     before = waiting[: waiting.index(wanted) + 1]
     return _left(queue, _requests(queue), [r.reader for r in before], now)
+
+
+def estimates(queue: Queue, now: float) -> dict[str, float | None]:
+    """:func:`estimate` of each row, in 1 pass over a long queue."""
+    medians = {key: median(times) for key, times in queue.times.items()}
+    line = _left(queue, _requests(queue), [], now)
+    out: dict[str, float | None] = {}
+    for row in queue.rows:
+        out[row.id] = None
+        if row.state == READING:
+            out[row.id] = estimate(queue, row.id, now)
+        elif row.state == WAITING:
+            key = time_key(row.reader)
+            known = line is not None and len(queue.times.get(key, ())) >= 3
+            line = line + medians[key] if line is not None and known else None
+            out[row.id] = line
+    return out
 
 
 def _left(

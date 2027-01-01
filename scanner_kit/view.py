@@ -17,6 +17,7 @@ def reader(choice: Choice) -> dict[str, Any]:
     """The reader of the next picture, for the label and the settings."""
     return {
         "ai": choice.reader.is_ai,
+        "id": choice.reader.entity_id,
         "name": choice.reader.name,
         "pictures": choice.reader.pictures,
         "problem": choice.problem,
@@ -26,10 +27,12 @@ def reader(choice: Choice) -> dict[str, Any]:
 
 def rows(queue: q.Queue, form: Form, now: float) -> list[dict[str, Any]]:
     """The rows for the screen, the oldest first. A row that is done is not there."""
-    return [_row(queue, form, r, now) for r in queue.rows if r.state != q.DONE]
+    left = q.estimates(queue, now)
+    return [row(form, r, now, left[r.id]) for r in queue.rows if r.state != q.DONE]
 
 
-def _row(queue: q.Queue, form: Form, row: q.Row, now: float) -> dict[str, Any]:
+def row(form: Form, row: q.Row, now: float, left: float | None) -> dict[str, Any]:
+    """1 row for the screen. ``left`` is the result of ``queue.estimate``."""
     reading = row.reading
     fields = dict(reading.fields) if reading else {}
     for name in ("titles", "typed"):
@@ -43,31 +46,48 @@ def _row(queue: q.Queue, form: Form, row: q.Row, now: float) -> dict[str, Any]:
         "certainty": q.certainty(row),
         "by": reading.by if reading else "",
         "reader_name": reading.name if reading else _name(row),
-        "other_home": other_home(form, fields),
+        # A typed title says nothing about the kind that the reader gave.
+        "other_home": "" if _typed(row) else other_home(form, fields),
         "item_id": row.item_id,
         "request_id": row.request.id if row.request else None,
         "passed": max(0.0, now - row.request.started) if row.request else None,
-        "left": q.estimate(queue, row.id, now),
+        "left": left,
         "hold": q.held(row, now) if row.state == q.WAITING else 0.0,
         "later": len(row.readings) - 1 - row.shown if row.state == q.READY else 0,
         "choices": [
-            {"id": str(i), "title": title, "sub": ""}
-            for i, title in enumerate(_titles(row))
+            {"id": key, "title": title, "sub": ""}
+            for key, title in _titles(row).items()
         ],
     }
 
 
-def _titles(row: q.Row) -> list[str]:
-    """The title and the other ones that the phone found, if there are others."""
-    fields = row.reading.fields if row.reading and row.item_id is None else {}
-    others = fields.get("titles") or []
-    return [str(fields["title"]), *map(str, others)] if others else []
+def _typed(row: q.Row) -> bool:
+    return bool(row.reading and row.reading.fields.get("typed"))
+
+
+def _titles(row: q.Row) -> dict[str, str]:
+    """The title of a new item and the other ones that the phone found.
+
+    The id of a title names the reading too, so a tap on an old screen cannot take a
+    title of another reading.
+    """
+    if row.reading is None or row.item_id is not None:
+        return {}
+    fields = row.reading.fields
+    titles = [fields["title"], *(fields.get("titles") or [])]
+    return {f"{row.shown}:{i}": str(title) for i, title in enumerate(titles)}
 
 
 def chosen(row: q.Row, choice: str | None) -> str | None:
-    """The title of a choice that the screen showed, or None for the first one."""
-    names = {str(i): title for i, title in enumerate(_titles(row))}
-    return names.get(choice) if choice else None
+    """The title of a choice that the screen showed, or None with no choice.
+
+    Raise ``QueueError`` if the row shows another reading now.
+    """
+    if choice is None:
+        return None
+    if (title := _titles(row).get(choice)) is None:
+        raise q.QueueError("scan_changed")
+    return title
 
 
 def _name(row: q.Row) -> str:

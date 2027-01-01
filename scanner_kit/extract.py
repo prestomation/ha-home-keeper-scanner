@@ -214,12 +214,29 @@ def clean(form: Form, answer: Any) -> dict[str, Any]:
     }
 
 
+def typed_title(value: Any) -> str:
+    """The title that a user typed, as 1 line. It is empty if it has no letter."""
+    title = _words(value, MAX_TITLE)
+    return title if any(c.isalnum() for c in title) else ""
+
+
+def _normal_word(found: re.Match[str]) -> str:
+    """A word with 1 capital letter. A Roman number stays, and "O'BRIEN" has 2."""
+    word = found[0]
+    # "VI" is also a word, such as "we" in Swedish. A title starts with the word.
+    if re.fullmatch("[IVX]{2,}", word) and (word != "VI" or found.start()):
+        return word
+    start = 3 if re.match(r"\w['\u2019]\w{3}", word) else 1
+    # Python makes 2 characters of the small form of a capital "I" with a dot.
+    return word[:start] + word[start:].lower().replace("i\u0307", "i")
+
+
 def _normal_case(title: str) -> str:
     """A title in capital letters, as "The Night Ferry". Another title stays."""
+    title = unicodedata.normalize("NFC", title)
     if title != title.upper():
         return title
-    lower = re.sub(r"\b(?![IVX]{2,}\b)\w+", lambda m: m[0].lower(), title)
-    return re.sub(r"(?<![\w'\u2019])\w", lambda m: m[0].upper(), lower)
+    return re.sub(r"\w+(?:['\u2019]\w+)*", _normal_word, title)
 
 
 def from_phone(form: Form, titles: Iterable[str]) -> dict[str, Any] | None:

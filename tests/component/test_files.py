@@ -8,11 +8,12 @@ import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
-from PIL import Image
+from PIL import Image, ImageOps
 
 from scanner_kit import files as f
 
@@ -48,6 +49,81 @@ def test_the_metadata_goes_away() -> None:
     assert b"my home" not in made
     assert opened(made).size == (900, 600)
     assert not opened(made).getexif()
+
+
+def _with(segment: bytes, at: int = 20) -> bytes:
+    """A picture with 1 more segment after the first one."""
+    return jpeg()[:at] + segment + jpeg()[at:]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        _with(b"\xff\xe1\x00\x09SECRET\x00"),
+        _with(b"\xff\xeb\x00\x08SECRET"),
+        _with(b"\xff\xfe\x00\x08SECRET"),
+        jpeg() + b"SECRET",
+        jpeg()[:-2] + b"\xff\xfe\x00\x08SECRET\xff\xd9",
+    ],
+)
+def test_other_data_goes_away_too(data: bytes) -> None:
+    made = f.checked(data, "cover")
+    assert b"SECRET" not in made
+    assert opened(made).size == (600, 900)
+
+
+@pytest.mark.parametrize("turn", range(1, 9))
+def test_each_way_to_turn_a_photo(turn: int) -> None:
+    exif = Image.Exif()
+    exif[0x0112] = turn
+    image = Image.new("RGB", (300, 200))
+    image.paste((255, 255, 255), (0, 0, 100, 100))
+    out = io.BytesIO()
+    image.save(out, "JPEG", exif=exif.tobytes())
+    want = ImageOps.exif_transpose(opened(out.getvalue()))
+    made = opened(f.checked(out.getvalue(), "cover"))
+    assert made.size == want.size
+    for x, y in ((9, 9), (-9, 9), (9, -9), (-9, -9)):
+        at = (x % want.width, y % want.height)
+        assert abs(made.convert("L").getpixel(at) - want.convert("L").getpixel(at)) < 20
+
+
+def test_damaged_metadata() -> None:
+    data = _with(b"\xff\xe1\x00\x14Exif\x00\x00II*\x00\x08\x00\x00\x00\xff\xff\x12\x01")
+    assert opened(f.checked(data, "cover")).size == (600, 900)
+
+
+def test_a_picture_with_too_many_pixels(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(f, "MAX_PIXELS", 600 * 900 - 1)
+    with pytest.raises(f.BadPhoto):
+        f.checked(jpeg(), "cover")
+
+
+async def test_a_second_try_makes_an_old_photo_new(files: f.PhotoFiles) -> None:
+    await files.async_save(ONE, "cover", jpeg())
+    path = files.path(ONE)
+    assert path is not None
+    os.utime(path, (1, 1))
+    await files.async_save(ONE, "cover", jpeg())
+    await files.async_sweep(set())
+    assert await files.async_exists(ONE)
+
+
+async def test_a_sweep_during_an_upload(files: f.PhotoFiles) -> None:
+    await files.async_save(ONE, "cover", jpeg())
+    path = files.path(ONE)
+    assert path is not None
+    os.utime(path, (1, 1))
+    gone = path.with_suffix(".1.tmp")
+    with patch.object(Path, "glob", return_value=[gone, path]):
+        await files.async_sweep(set())
+    assert not await files.async_exists(ONE)
+
+
+async def test_a_full_disk_leaves_no_file(files: f.PhotoFiles, tmp_path: Path) -> None:
+    with patch.object(Path, "replace", side_effect=OSError), pytest.raises(OSError):
+        await files.async_save(ONE, "cover", jpeg())
+    assert not list((tmp_path / ".storage" / "demo_photos").iterdir())
 
 
 def test_a_file_that_is_not_a_jpeg() -> None:
