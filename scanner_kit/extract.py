@@ -11,7 +11,7 @@ import json
 import math
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -124,12 +124,20 @@ def instructions(texts: Mapping[str, str], pictures: int) -> str:
     return "\n".join(parts)
 
 
+#: Persian and the languages of India need these 2 in a word.
+JOINERS = "\u200c\u200d"
+
+
 def _words(value: Any, limit: int) -> str:
-    """1 line of plain text with no control characters."""
+    """1 line of plain text with no control characters. A title can be a number."""
+    if isinstance(value, int) and not isinstance(value, bool) and abs(value) < 10**9:
+        value = str(value)
     if not isinstance(value, str):
         return ""
     plain = "".join(
-        " " if unicodedata.category(c)[0] in "CZ" else c for c in value[: limit * 4]
+        " " if unicodedata.category(c)[0] in "CZ" and c not in JOINERS else c
+        for c in value[: limit * 4]
+        if unicodedata.category(c) != "Cf" or c in JOINERS
     )
     return " ".join(plain.split())[:limit].strip()
 
@@ -152,14 +160,21 @@ def valid_barcode(value: Any) -> str:
     if not re.fullmatch(r"[0-9]{8}|[0-9]{12,13}", digits):
         return ""
     total = sum(int(d) * (3 if i % 2 else 1) for i, d in enumerate(reversed(digits)))
-    return digits if total % 10 == 0 else ""
+    return digits if total % 10 == 0 and digits.strip("0") else ""
+
+
+def _one_of(value: Any, names: Iterable[str]) -> str | None:
+    """The name that the value means, or None. An AI can write "Movie"."""
+    wanted = value.strip().casefold() if isinstance(value, str) else None
+    return next((n for n in names if n.casefold() == wanted), None)
 
 
 def clean(form: Form, answer: Any) -> dict[str, Any]:
     """The fields of an answer that we accept.
 
     Raise :class:`ScanError` if there is no title. Each other value that is not correct
-    is empty, because the user can add it.
+    is empty, because the user can add it. An empty kind never changes an item, and the
+    companion sets it for a new one. A form with 1 kind always gives that kind.
     """
     raw = answer if isinstance(answer, Mapping) else {}
     title = _words(raw.get("title"), MAX_TITLE)
@@ -170,11 +185,11 @@ def clean(form: Form, answer: Any) -> dict[str, Any]:
     certainty = _number(raw.get("certainty")) or 0.0
     return {
         "title": title,
-        "kind": raw.get("kind") if raw.get("kind") in kinds else kinds[0],
+        "kind": kinds[0] if len(kinds) == 1 else _one_of(raw.get("kind"), kinds),
         "label": _words(raw.get("label"), MAX_SHORT) if form.label else "",
         "creator": _words(raw.get("creator"), MAX_SHORT),
         "year": int(year) if year and MIN_YEAR <= year <= MAX_YEAR else None,
-        "format": raw.get("format") if raw.get("format") in form.formats else None,
+        "format": _one_of(raw.get("format"), form.formats),
         "edition": _words(raw.get("edition"), MAX_SHORT),
         "barcode": valid_barcode(raw.get("barcode")),
         "certainty": min(1.0, max(0.0, certainty)),

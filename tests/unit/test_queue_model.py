@@ -15,6 +15,7 @@ from hypothesis.stateful import (
     RuleBasedStateMachine,
     initialize,
     invariant,
+    precondition,
     rule,
 )
 
@@ -63,6 +64,13 @@ class Scans(RuleBasedStateMachine):
         if row is not None and row.state == q.WAITING:
             self.permits[row_id] = self.sent.get(row_id, 0) + 1
 
+    def working(self) -> list[str]:
+        """The requests that the AI really works on."""
+        return sorted(set(self.asked) - self.stopped)
+
+    def waiting(self) -> bool:
+        return any(r.state == q.WAITING for r in self.queue.rows)
+
     def forget(self, row_id: str) -> None:
         self.answers.pop(row_id, None)
 
@@ -97,6 +105,17 @@ class Scans(RuleBasedStateMachine):
             row = self.row(row_id)
             assert row is None or row.state == q.DONE
 
+    @rule(row_id=rows, pick=st.integers(0, 3))
+    def look(self, row_id: str, pick: int) -> None:
+        row = self.row(row_id)
+        if row is None or row.state != q.READY:
+            return
+        index = pick % len(row.readings)
+        self.queue = q.show(self.queue, row_id, index, self.now)
+        after = self.row(row_id)
+        assert after is not None
+        assert after.reading == row.readings[index]
+
     @rule(row_id=rows, reader=readers)
     def try_again(self, row_id: str, reader: Reader) -> None:
         try:
@@ -115,12 +134,28 @@ class Scans(RuleBasedStateMachine):
             self.queue = q.confirm(self.queue, row_id, item, self.now)
         except q.QueueError as err:
             assert (row is None) == (err.key == "scan_gone")
+            assert row is None or row.state == q.DONE
             return
         assert row is not None
+        assert row.state != q.DONE
         if row.item_id is None:
             self.added.append(row_id)
             self.items[item] = row_id
         self.forget(row_id)
+
+    @precondition(lambda self: any(r.item_id for r in self.queue.rows))
+    @rule()
+    def confirm_as_another_item(self) -> None:
+        """A proposal for 1 item never goes to another, and an item has 1 row."""
+        item = next(r.item_id for r in self.queue.rows if r.item_id)
+        for row in self.queue.rows:
+            other = "i0" if row.item_id == item else item
+            try:
+                q.confirm(self.queue, row.id, other, self.now)
+            except q.QueueError as err:
+                assert err.key == "scan_already_added"
+            else:
+                raise AssertionError("2 items for 1 row, or 2 rows for 1 item")
 
     @rule(row_id=rows)
     def delete(self, row_id: str) -> None:
@@ -131,16 +166,18 @@ class Scans(RuleBasedStateMachine):
         assert files == (() if row.item_id else tuple(p.file for p in row.photos))
         self.forget(row_id)
 
+    @precondition(lambda self: self.items)
     @rule(target=rows, reader=readers, pick=st.integers(0, 99), photos=st.booleans())
     def read_again(self, reader: Reader, pick: int, photos: bool) -> str:
         items = sorted(self.items)
-        item = items[pick % len(items)] if items else "i0"
+        item = items[pick % len(items)]
+        file = self.new("photo")
         row = q.Row(
             id=self.new("r"),
             user_id="u",
             created=self.now,
             changed=self.now,
-            photos=(q.Photo(file="old.jpg", side="cover"),) if photos else (),
+            photos=(q.Photo(file=file, side="cover"),) if photos else (),
             texts={"cover": "HEAT"},
             reader=reader,
             item_id=item,
@@ -152,12 +189,15 @@ class Scans(RuleBasedStateMachine):
             return row.id
         self.private = False
         self.permit(row_id)
+        after = self.row(row_id)
+        assert after is not None
+        assert after.state == q.READING or after.photos == row.photos
+        assert reader.is_ai or after.state != q.WAITING
         return row_id
 
+    @precondition(lambda self: self.items)
     @rule(pick=st.integers(0, 99))
     def delete_item(self, pick: int) -> None:
-        if not self.items:
-            return
         item = sorted(self.items)[pick % len(self.items)]
         for row in self.queue.rows:
             if row.item_id == item:
@@ -165,11 +205,11 @@ class Scans(RuleBasedStateMachine):
         self.queue = q.item_deleted(self.queue, item)
         del self.items[item]
 
+    @precondition(lambda self: self.items)
     @rule(pick=st.integers(0, 99))
     def delete_photos(self, pick: int) -> None:
-        if self.items:
-            item = sorted(self.items)[pick % len(self.items)]
-            self.queue = q.photos_deleted(self.queue, item)
+        item = sorted(self.items)[pick % len(self.items)]
+        self.queue = q.photos_deleted(self.queue, item)
 
     @rule()
     def only_phone(self) -> None:
@@ -178,10 +218,13 @@ class Scans(RuleBasedStateMachine):
 
     # ── The server and the AI ──
 
+    @precondition(lambda self: self.waiting())
     @rule()
     def send(self) -> None:
         request = self.new("q")
+        free = len(self.working()) < self.limit
         self.queue, row = q.start(self.queue, request, self.now, self.limit)
+        assert (row is not None) == free, "the next row goes when the AI is free"
         if row is None:
             return
         assert not self.private, "sent after the setting On this phone"
@@ -191,17 +234,19 @@ class Scans(RuleBasedStateMachine):
         assert self.sent[row.id] <= self.permits.get(row.id, 0), "sent with no tap"
         self.asked[request] = row.id
 
+    @precondition(lambda self: self.asked)
     @rule(pick=st.integers(0, 99), wait=waits, good=st.booleans())
     def ai(self, pick: int, wait: float, good: bool) -> None:
         """Any open request can end, in any order, also one from before a restart."""
-        if not self.asked:
-            return
         self.now += wait
         request = sorted(self.asked)[pick % len(self.asked)]
         row_id = self.asked.pop(request)
         before = self.row(row_id)
         if not good:
             self.queue = q.fail(self.queue, request, "ai_failed", self.now)
+            after = self.row(row_id)
+            if before is not None and before.shown >= 0 and after is not None:
+                assert after.reading == before.reading, "the screen changed by itself"
             return
         title = f"answer {request}"
         self.queue = q.answer(self.queue, request, {"title": title}, self.now)
@@ -251,6 +296,24 @@ class Scans(RuleBasedStateMachine):
             assert [t for t in found if t in titles] == titles
 
     @invariant()
+    def the_ai_has_no_more_than_the_limit(self) -> None:
+        if hasattr(self, "queue"):
+            assert len(self.working()) <= self.limit
+
+    def teardown(self) -> None:
+        """The AI answers each request, so at the end no row waits."""
+        while hasattr(self, "queue") and (self.working() or self.waiting()):
+            if self.working():
+                request = self.working()[0]
+                del self.asked[request]
+                self.queue = q.answer(self.queue, request, {"title": "x"}, self.now)
+            else:
+                request = self.new("q")
+                self.queue, row = q.start(self.queue, request, self.now, self.limit)
+                assert row is not None
+                self.asked[request] = row.id
+
+    @invariant()
     def no_item_is_added_2_times(self) -> None:
         added = getattr(self, "added", [])
         assert len(added) == len(set(added))
@@ -263,6 +326,6 @@ class Scans(RuleBasedStateMachine):
 
 
 Scans.TestCase.settings = settings(
-    max_examples=250, stateful_step_count=40, deadline=None
+    max_examples=400, stateful_step_count=40, deadline=None
 )
 TestScans = Scans.TestCase

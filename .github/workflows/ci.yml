@@ -48,5 +48,7 @@ jobs:
       - run: pip install -r requirements-test.txt
       - run: npm ci
       - run: mutmut run
+      # With bash, a failure on the left of the pipe also fails the step.
       - run: mutmut results --all=1 | python tools/mutation_gate.py
+        shell: bash
       - run: npm run mutation

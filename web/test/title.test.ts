@@ -1,6 +1,6 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { isDoubtful, isNoise, normalizeText, plainText, readingOrder, titleCandidates } from '../src/title';
+import { isDoubtful, isNoise, isPart, normalizeText, plainText, readingOrder, titleCandidates } from '../src/title';
 import type { TextLine } from '../src/types';
 
 const line = (text: string, y: number, h: number, more: Partial<TextLine> = {}): TextLine => ({
@@ -19,7 +19,7 @@ describe('normalizeText', () => {
   it.each([
     ['Amélie', 'amelie'], ['Schindler’s List', 'schindlers list'], ['Fast & Furious', 'fast and furious'],
     ['Straße', 'strasse'], ['  WALL·E  ', 'wall e'], ['Smørrebrød', 'smorrebrod'], ['Romeo + Juliet', 'romeo and juliet'],
-    ['İstanbul', 'istanbul'],
+    ['İstanbul', 'istanbul'], ['कमला', 'कमला'], ['ハス', 'ハス'], ['バス', 'バス'], ['Ёлки', 'елки'],
   ])('%s', (text, want) => expect(normalizeText(text)).toBe(want));
   it('gives the same text the second time', async () => {
     await fc.assert(fc.property(fc.string({ unit: 'grapheme' }), (s) => normalizeText(normalizeText(s)) === normalizeText(s)));
@@ -27,20 +27,59 @@ describe('normalizeText', () => {
 });
 
 describe('isNoise', () => {
-  it.each(['Blu-ray Disc', 'WIDESCREEN', '2-Disc Special Edition', 'DVD', 'DOLBY DIGITAL 5.1', 'Rated PG-13', '12345', '12',
-    'www.example.com', '© 1999 Example', '1:42:10', 'X', '--', 'Season 4 of 12', 'HTTP://a.b', '120:00 min'])('drops %s', (s) => expect(isNoise(s)).toBe(true));
+  it.each(['Blu-ray Disc', 'WIDESCREEN', '2-Disc Special Edition', 'DVD', 'DOLBY DIGITAL 5.1', 'Rated PG-13', '12345', 'HOME ENTERTAINMENT', 'WARNER BROS.', 'PG', 'DVD 2',
+    'www.example.com', '© 1999 Example', '1:42:10', 'X', '--', 'Season 4 of 12', '2:30', '123 456', 'HTTP://a.b', '120:00 min'])('drops %s', (s) => expect(isNoise(s)).toBe(true));
   it.each(['The Matrix', 'Blade Runner 2049', 'Apollo 13', 'The DVD Murders', 'Heat', 'WARGAMES 1983', 'The Of', 'Up', 'Season 1234a x', 'Disc4you', 'Area 51 Files', 'Fox 2000 story', 'of the 12',
-    'SE7EN', 'THX 1138', '12 MONKEYS', 'U-571', '300', ' 1917 ', '3:10 to Yuma'])(
+    'SE7EN', 'THX 1138', '12 MONKEYS', 'U-571', 'HOME', 'The Box', 'Everyone', 'One', '1Q84', '11/22/63', '24', '9', '8½', '家', '300', ' 1917 ', '3:10 to Yuma'])(
     'keeps %s', (s) => expect(isNoise(s)).toBe(false));
 });
 
 describe('isDoubtful', () => {
-  it.each(['D2 34567-9', 'ABC 12345', ' AB 1234 ', 'DU31193', 'THX 1138', '1917', 'U-571'])('%s', (s) => expect(isDoubtful(s)).toBe(true));
-  it.each(['12 MONKEYS', '2 FAST 2 FURIOUS', '101 DALMATIANS', '8 MILE', '12 Monkeys', 'Apollo 13', 'HEAT', 'ABCDEFGHI 12'])(
+  it.each(['D2 34567-9', 'ABC 12345', ' AB 1234 ', 'DU31193', 'THX 1138', '1917', 'U-571', 'HOME', 'The Box', 'The Collector', 'ABC 12'])('%s', (s) => expect(isDoubtful(s)).toBe(true));
+  it.each(['12 MONKEYS', '2 FAST 2 FURIOUS', '101 DALMATIANS', '8 MILE', '12 Monkeys', 'Apollo 13', 'HEAT', 'ABCDEFGHI 12', 'APOLLO 13', 'CATCH-22', 'AREA 51', 'The of', 'Home Alone'])(
     'not %s', (s) => expect(isDoubtful(s)).toBe(false));
 });
 
+describe('isPart', () => {
+  it.each(['VOL. 2', 'Volume 12', 'SEASON TWO', 'Part II', 'Staffel 3', 'vol ٣'])('%s', (s) => {
+    expect(isPart(s)).toBe(true);
+    expect(isPart(s, true)).toBe(true);
+  });
+  it.each(['3', '12', 'III', 'X'])('%s is a number only', (s) => {
+    expect(isPart(s)).toBe(true);
+    expect(isPart(s, true)).toBe(false);
+  });
+  it.each(['One', '1984', 'Part', 'Heat 2', 'Volume 2 of 3', ''])('not %s', (s) => expect(isPart(s)).toBe(false));
+});
+
 describe('titleCandidates', () => {
+  it.each([
+    ['KILL BILL', 90, 'VOL. 2', 30, 'KILL BILL VOL. 2'],
+    ['NARUTO', 90, '12', 60, 'NARUTO 12'],
+    ['TOY STORY', 90, '3', 90, 'TOY STORY 3'],
+    ['FRIENDS', 90, 'SEASON TWO', 40, 'FRIENDS SEASON TWO'],
+  ])('puts the part with %s', (title, h, part, size, want) => {
+    const got = titleCandidates([line(title, 100, h), line(part, 100 + (h + size) / 2 + 5, size)]);
+    expect(got[0].text).toBe(want);
+    expect(got.map((c) => c.text)).toContain(title);
+  });
+  it('does not put a small or far number with the title', () => {
+    for (const number of [line('18', 160, 20), line('18', 900, 80)]) {
+      expect(titleCandidates([line('HEAT', 100, 90), number]).map((c) => c.text)).not.toContain('HEAT 18');
+    }
+  });
+  it('never gives a part with no title', () => {
+    expect(titleCandidates([line('VOL. 2', 100, 90)])).toEqual([]);
+  });
+  it.each(['HOME', 'The Box', '1Q84', '11/22/63', '24', '9', '家', 'APOLLO 13', 'CATCH-22'])('finds %s before the small names', (title) => {
+    expect(titleCandidates([line(title, 100, 90), line('Toni Morrison', 800, 20)])[0].text).toBe(title);
+  });
+  it('puts a title in capitals with a number before a smaller name', () => {
+    expect(titleCandidates([line('APOLLO 13', 100, 60), line('TOM HANKS', 800, 45)])[0].text).toBe('APOLLO 13');
+  });
+  it('does not mix 2 words of Hindi that differ in 1 vowel sign', () => {
+    expect(titleCandidates([line('कमल', 100, 60), line('कमला', 900, 60)]).map((c) => c.text)).toHaveLength(2);
+  });
   it('finds a title with a number before the small names', () => {
     for (const title of ['12 MONKEYS', 'SE7EN', 'THX 1138', '2 FAST 2 FURIOUS', '1917']) {
       expect(titleCandidates([line(title, 100, 90), line('BRUCE WILLIS', 800, 25)])[0].text).toBe(title);

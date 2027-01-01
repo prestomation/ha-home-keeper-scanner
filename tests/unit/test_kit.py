@@ -95,6 +95,54 @@ def test_update_writes_only_in_its_folders(
     assert kit.check(companion) == []
 
 
+@pytest.mark.parametrize(
+    "path", ["", ".", "..", "../x", "/x", "a/../../x", "a\\..\\x", "c:x", "//x"]
+)
+def test_a_path_outside_the_companion(path: str) -> None:
+    assert not kit.inside(path)
+
+
+@pytest.mark.parametrize("path", ["a", "a/b.py", "./a", "a..b"])
+def test_a_path_inside_the_companion(path: str) -> None:
+    assert kit.inside(path)
+
+
+def test_update_refuses_a_release_with_a_missing_part(
+    companion: Path, tmp_path: Path
+) -> None:
+    for files in ({}, {"python/a.py": kit.sha256(b"x")}):
+        bad = tmp_path / "bad.zip"
+        with zipfile.ZipFile(bad, "w") as archive:
+            archive.writestr("python/a.py", "x")
+            manifest = {"version": "9", "files": files}
+            archive.writestr("manifest.json", json.dumps(manifest))
+        with pytest.raises(SystemExit, match="all parts"):
+            kit.update(companion, bad)
+    assert kit.check(companion) == []
+
+
+def test_a_write_error_leaves_the_old_copy(
+    companion: Path, release: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write, left = Path.write_bytes, [3]
+
+    def full(path: Path, data: bytes) -> int:
+        left[0] -= 1
+        if left[0] < 0:
+            raise OSError("no space")
+        return write(path, data)
+
+    monkeypatch.setattr(Path, "write_bytes", full)
+    with pytest.raises(OSError, match="no space"):
+        kit.update(companion, release)
+    assert kit.check(companion) == []
+
+
+def test_a_release_is_compressed(release: Path) -> None:
+    info = zipfile.ZipFile(release).getinfo("python/queue.py")
+    assert info.compress_size < info.file_size / 2
+
+
 def test_update_refuses_a_file_with_another_hash(
     companion: Path, tmp_path: Path
 ) -> None:

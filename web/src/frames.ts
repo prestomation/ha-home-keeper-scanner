@@ -6,7 +6,7 @@
 import { normalizeText } from './title';
 
 /** An item that was away for this long counts as a new item. */
-export const AWAY_MS = 4000;
+export const AWAY_MS = 8000;
 /** 2 readings that are further apart than this do not confirm each other. */
 export const AGREE_MS = 6000;
 
@@ -23,10 +23,26 @@ export function editDistance(a: string, b: string): number {
   return row[b.length];
 }
 
-/** The numbers of a title, also Roman ones after the first word: they tell a sequel. */
+const WORDS = [
+  ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'],
+  ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth'],
+  ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'],
+];
+const WORD_NUMBERS = new Map(WORDS.flatMap((list) => list.map((w, i) => [w, String(i + 1)] as const)));
+
+/**
+ * The numbers of a title, which tell a sequel. A digit inside a word is a wrong letter, as
+ * in "GLADIAT0R". After the first word, "II", "ll" and "I1" are the same Roman number.
+ */
 function numbers(text: string): string {
-  const [first, ...rest] = normalizeText(text).split(' ');
-  return [first.replace(/\D/g, ''), ...rest.map((w) => (/^[ivx]+$/.test(w) ? w : w.replace(/\D/g, '')))]
+  return normalizeText(text.replace(/\|/g, 'I'))
+    .split(' ')
+    .map((word, i) => {
+      const named = WORD_NUMBERS.get(word);
+      if (named) return named;
+      if (i > 0 && /^[ivxl1]+$/.test(word) && /[ivxl]/.test(word)) return word.replace(/[l1]/g, 'i');
+      return (word.match(/^\p{Nd}+|\p{Nd}+$/gu) ?? []).join(' ');
+    })
     .filter(Boolean)
     .join(' ');
 }
@@ -46,7 +62,7 @@ export function sameText(a: string, b: string): boolean {
  * a wrong letter. The user takes the second one with the camera button.
  */
 export class FrameGate {
-  private waiting: { text: string; at: number } | null = null;
+  private waiting: Array<{ text: string; at: number }> = [];
   private done: Array<{ text: string; at: number }> = [];
 
   /** The text if it counts now, else null. `now` is in milliseconds. */
@@ -58,8 +74,9 @@ export class FrameGate {
       known.at = now;
       return null;
     }
-    if (!this.waiting || now - this.waiting.at >= AGREE_MS || !sameText(text, this.waiting.text)) {
-      this.waiting = { text, at: now };
+    this.waiting = this.waiting.filter((w) => now - w.at < AGREE_MS);
+    if (!this.waiting.some((w) => sameText(text, w.text))) {
+      this.waiting.push({ text, at: now });
       return null;
     }
     this.accept(text, now);
@@ -68,7 +85,7 @@ export class FrameGate {
 
   /** The user took a picture of this text: do not give the same item again from a frame. */
   accept(text: string, now: number): void {
-    this.waiting = null;
+    this.waiting = this.waiting.filter((w) => !sameText(text, w.text));
     this.done.push({ text, at: now });
   }
 }

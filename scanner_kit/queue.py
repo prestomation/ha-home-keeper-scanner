@@ -111,6 +111,8 @@ class Queue:
 
     rows: tuple[Row, ...] = ()
     times: Mapping[str, tuple[float, ...]] = field(default_factory=dict)
+    open: tuple[Request, ...] = ()
+    """Requests that the AI still works on, for rows that are gone."""
 
 
 def find(queue: Queue, row_id: str) -> Row:
@@ -127,8 +129,16 @@ def _put(queue: Queue, row: Row) -> Queue:
 
 
 def _drop(queue: Queue, ids: Iterable[str]) -> Queue:
+    """Take rows out. The AI still works on an open request, so it still counts."""
     gone = set(ids)
-    return replace(queue, rows=tuple(r for r in queue.rows if r.id not in gone))
+    left = tuple(r for r in queue.rows if r.id not in gone)
+    still = tuple(r.request for r in queue.rows if r.id in gone and r.request)
+    return replace(queue, rows=left, open=(*queue.open, *still))
+
+
+def _requests(queue: Queue) -> tuple[Request, ...]:
+    """All requests that the AI works on."""
+    return (*queue.open, *(r.request for r in queue.rows if r.request))
 
 
 def _can_send(row: Row, reader: Reader) -> bool:
@@ -136,11 +146,21 @@ def _can_send(row: Row, reader: Reader) -> bool:
 
 
 def _settle(row: Row, note: str) -> Row:
-    """The row with no AI answer: show the last reading of the phone, or fail."""
+    """The row with no new AI answer. It fails only if it has no reading at all.
+
+    The reading that the user saw before stays. Else the phone goes before an AI.
+    """
+    if not row.readings:
+        return replace(row, state=FAILED, shown=-1, note=note)
     own = [i for i, r in enumerate(row.readings) if r.by == BY_PHONE]
-    if own:
-        return replace(row, state=READY, shown=own[-1], note=note)
-    return replace(row, state=FAILED, shown=-1, note=note)
+    last = own[-1] if own else len(row.readings) - 1
+    shown = row.shown if row.shown >= 0 else last
+    return replace(row, state=READY, shown=shown, note=note)
+
+
+def stopped(row: Row) -> Row:
+    """A stored row that breaks a rule, as a row that the user can use again."""
+    return _settle(replace(row, request=None, shown=-1), "scan_stopped")
 
 
 # ── What the user does ──────────────────────────────────────────────────────
@@ -148,7 +168,10 @@ def _settle(row: Row, note: str) -> Row:
 
 def add(queue: Queue, row: Row) -> Queue:
     """Add a new row. With an AI reader it waits. Else the phone reads it."""
-    if any(r.id == row.id for r in queue.rows):
+    if any(
+        r.id == row.id or (row.item_id is not None and r.item_id == row.item_id)
+        for r in queue.rows
+    ):
         raise QueueError("scan_exists")
     clean = replace(row, request=None, note="", state=WAITING)
     if not row.reader.is_ai:
@@ -162,19 +185,26 @@ def read_again(queue: Queue, row: Row) -> tuple[Queue, str]:
     """Read an item of the library again. Return the queue and the id of the row.
 
     An item has 1 row at most. A second call thus never makes a second request while
-    the first is open.
+    the first is open. If the row still waits, the new photos and the new reader count.
     """
     if row.item_id is None:
         raise QueueError("scan_gone")
     for old in queue.rows:
         if old.item_id != row.item_id:
             continue
-        if old.state in (WAITING, READING):
+        if old.state == READING:
             return queue, old.id
-        fresh = replace(old, photos=row.photos, texts=row.texts or old.texts)
+        fresh = replace(
+            old,
+            photos=row.photos,
+            texts=row.texts or old.texts,
+            changed=row.changed,
+        )
         if old.state == DONE:
             # The request is still open, so its answer is the new reading.
             return _put(queue, replace(fresh, state=READING)), old.id
+        if old.state == WAITING:
+            fresh = _settle(fresh, "")
         queue = _put(queue, fresh)
         if not row.reader.is_ai:
             return queue, old.id
@@ -203,15 +233,18 @@ def read_on_phone(
 ) -> Queue:
     """The phone read the row. ``fields`` is None if it found no title.
 
-    A request that is open stays open, and its answer is kept.
+    With a title, the user has a result, so a row that waits does not go to the AI. With
+    no title, the row goes on as before. A request that is open stays open in both
+    cases, and its answer is kept.
     """
     row = find(queue, row_id)
     if row.state == DONE:
         raise QueueError("scan_gone")
-    row = replace(row, texts=dict(texts), changed=now)
+    found = {side: text for side, text in texts.items() if text}
+    row = replace(row, texts={**row.texts, **found}, changed=now)
     if fields is None:
-        if row.state in (WAITING, READING):
-            row = _settle(row, "scan_no_title")
+        if row.state == FAILED and not row.note:
+            row = replace(row, note="scan_no_title")
         return _put(queue, row)
     reading = Reading(by=BY_PHONE, at=now, fields=dict(fields))
     readings = (*row.readings, reading)
@@ -239,7 +272,8 @@ def confirm(queue: Queue, row_id: str, item_id: str, now: float) -> Queue:
     request that waits is not sent. A request that is open keeps the row as ``done``.
     """
     row = find(queue, row_id)
-    if row.state == DONE or row.item_id not in (None, item_id):
+    other = any(r.item_id == item_id and r.id != row_id for r in queue.rows)
+    if row.state == DONE or row.item_id not in (None, item_id) or other:
         raise QueueError("scan_already_added")
     if row.request is None:
         return _drop(queue, [row_id])
@@ -295,7 +329,7 @@ def start(
     Save the queue before the request goes out. If Home Assistant stops between the 2,
     the row is stopped and not sent 2 times.
     """
-    if sum(r.request is not None for r in queue.rows) >= limit:
+    if len(_requests(queue)) >= limit:
         return queue, None
     for row in queue.rows:
         if row.state != WAITING:
@@ -313,12 +347,16 @@ def _with_request(queue: Queue, request_id: str) -> tuple[Row, Request] | None:
     return None
 
 
+def _without(queue: Queue, request_id: str) -> Queue:
+    return replace(queue, open=tuple(r for r in queue.open if r.id != request_id))
+
+
 def answer(
     queue: Queue, request_id: str, fields: Mapping[str, Any], now: float
 ) -> Queue:
     """The AI answered. An answer for a row that the user deleted has no effect."""
     if (found := _with_request(queue, request_id)) is None:
-        return queue
+        return _without(queue, request_id)
     row, request = found
     reader = request.reader
     reading = Reading(
@@ -348,10 +386,10 @@ def answer(
 def fail(queue: Queue, request_id: str, note: str, now: float) -> Queue:
     """The AI gave an error. The text of the phone is used, if it is there."""
     if (found := _with_request(queue, request_id)) is None:
-        return queue
+        return _without(queue, request_id)
     row = replace(found[0], request=None, changed=now)
     if row.state == DONE:
-        return _drop(queue, [row.id])
+        return _drop(_put(queue, row), [row.id])
     return _put(queue, _settle(row, note) if row.state == READING else row)
 
 
@@ -360,7 +398,7 @@ def restart(queue: Queue, now: float) -> Queue:
     for row in queue.rows:
         if row.request is not None:
             queue = fail(queue, row.request.id, "scan_stopped", now)
-    return queue
+    return replace(queue, open=())
 
 
 def expire(queue: Queue, now: float) -> tuple[Queue, tuple[str, ...]]:
@@ -387,23 +425,27 @@ def time_key(reader: Reader) -> str:
 
 def estimate(queue: Queue, row_id: str, now: float) -> float | None:
     """About how many seconds until the answer, or None before the third answer."""
-    total = 0.0
     wanted = find(queue, row_id)
-    if wanted.state not in (WAITING, READING):
+    if wanted.state == READING and wanted.request:
+        return _left(queue, [wanted.request], [], now)
+    if wanted.state != WAITING:
         return None
-    for row in queue.rows:
-        if row.request is None and row.state != WAITING:
-            continue
-        if wanted.state == READING and row.id != row_id:
-            continue
-        reader = row.request.reader if row.request else row.reader
+    waiting = [r for r in queue.rows if r.state == WAITING]
+    before = waiting[: waiting.index(wanted) + 1]
+    return _left(queue, _requests(queue), [r.reader for r in before], now)
+
+
+def _left(
+    queue: Queue, requests: Iterable[Request], waiting: Iterable[Reader], now: float
+) -> float | None:
+    """The time for the open requests and then for the readers that wait."""
+    steps = [(r.reader, now - r.started) for r in requests]
+    total = 0.0
+    for reader, passed in [*steps, *((r, 0.0) for r in waiting)]:
         times = queue.times.get(time_key(reader), ())
         if len(times) < 3:
             return None
-        passed = now - row.request.started if row.request else 0.0
         total += max(0.0, median(times) - passed)
-        if row.id == row_id:
-            break
     return total
 
 
@@ -422,7 +464,7 @@ def problems(queue: Queue, limit: int = 1) -> list[str]:
     ids = [r.id for r in queue.rows]
     if len(set(ids)) != len(ids):
         out.append("2 rows with 1 id")
-    if sum(r.request is not None for r in queue.rows) > limit:
+    if len(_requests(queue)) > limit:
         out.append("too many open requests")
     items = [r.item_id for r in queue.rows if r.item_id is not None]
     if len(set(items)) != len(items):
@@ -438,6 +480,7 @@ def problems(queue: Queue, limit: int = 1) -> list[str]:
             or row.request is not None,
             "a ready row has a reading": row.state != READY
             or 0 <= row.shown < len(row.readings),
+            "a failed row has no reading": row.state != FAILED or not row.readings,
             "a done row has an item and a request": row.state != DONE
             or (row.item_id is not None and row.request is not None),
         }

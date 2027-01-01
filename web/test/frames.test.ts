@@ -23,9 +23,27 @@ describe('sameText', () => {
     expect(sameText('!!', '??')).toBe(false);
   });
   it.each([['Toy Story', 'Toy Story 2'], ['Toy Story 2', 'Toy Story 3'], ['Rocky II', 'Rocky III'], ['Rocky', 'Rocky V'],
-    ['Season 1 Friends', 'Season 2 Friends'], ['Apollo 13', 'Apollo 11']])('%s is not %s', (a, b) => {
+    ['Season 1 Friends', 'Season 2 Friends'], ['Friends Season One', 'Friends Season Two'],
+    ['The Complete Fifth Season', 'The Complete Sixth Season'], ['ゴジラの逆襲 二', 'ゴジラの逆襲 三'], ['توي ستوري ٢', 'توي ستوري ٣'], ['Apollo 13', 'Apollo 11']])('%s is not %s', (a, b) => {
     expect(sameText(a, b)).toBe(false);
     expect(sameText(b, a)).toBe(false);
+  });
+  it.each([['GLADIATOR', 'GLADIAT0R'], ['ROCKY II', 'ROCKY Il'], ['ROCKY II', 'ROCKY 1I'], ['ROCKY II', 'ROCKY |I'],
+    ['The King and I', 'The King and l']])('%s is %s', (a, b) => {
+    expect(sameText(a, b)).toBe(true);
+    expect(sameText(b, a)).toBe(true);
+  });
+  it.each([
+    'one two three four five six seven eight nine ten eleven twelve',
+    'first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth',
+    '一 二 三 四 五 六 七 八 九 十',
+  ])('each number word is another item: %s', (list) => {
+    const long = 'The Complete Collected Stories of Friends';
+    const words = list.split(' ');
+    for (const a of words) {
+      for (const b of words) expect(sameText(`${long} ${a}`, `${long} ${b}`), `${a} ${b}`).toBe(a === b);
+      expect(sameText(`${long} ${a}`, long)).toBe(false);
+    }
   });
   it('a first word of Roman letters is a word', () => {
     expect(sameText('XXX The Movie', 'XXY The Movie')).toBe(true);
@@ -70,6 +88,17 @@ describe('FrameGate', () => {
     const gate = new FrameGate();
     const texts = Array.from({ length: 40 }, (_, i) => (i % 4 < 2 ? 'Heat' : 'Al Pacino'));
     expect(texts.map((t, i) => gate.push(t, i * 300)).filter(Boolean)).toEqual(['Heat', 'Al Pacino']);
+  });
+  it('counts an item 1 time with a wrong letter or blurred frames', () => {
+    const gate = new FrameGate();
+    const got = ['GLADIATOR', 'GLADIATOR', 'GLADIAT0R', 'GLADIAT0R'].map((t, i) => gate.push(t, i * 300));
+    for (let t = 5400; t < 60000; t += 4500) got.push(gate.push('GLADIATOR', t));
+    expect(got.filter(Boolean)).toEqual(['GLADIATOR']);
+  });
+  it('finds both texts if they change in each frame', () => {
+    const gate = new FrameGate();
+    const got = Array.from({ length: 40 }, (_, i) => gate.push(i % 2 ? 'Heat' : 'Al Pacino', i * 300));
+    expect(got.filter(Boolean)).toEqual(['Al Pacino', 'Heat']);
   });
   it('gives nothing for an empty reading', () => {
     const gate = new FrameGate();

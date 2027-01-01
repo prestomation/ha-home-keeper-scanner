@@ -6,11 +6,12 @@ import json
 import unicodedata
 
 import pytest
-from hypothesis import given
+from hypothesis import assume, given
 from hypothesis import strategies as st
 
 from scanner_kit.extract import (
     FIELD_TEXT,
+    JOINERS,
     MAX_SHORT,
     MAX_TEXT,
     MAX_TITLE,
@@ -77,8 +78,10 @@ def test_any_answer_gives_a_safe_result_or_a_scan_error(answer: object) -> None:
     assert 0 < len(got["title"]) <= MAX_TITLE
     for name in ("title", "label", "creator", "edition"):
         assert len(got[name]) <= MAX_TITLE
-        assert all(unicodedata.category(c)[0] != "C" for c in got[name])
-    assert got["kind"] in ("movie", "other")
+        assert all(
+            unicodedata.category(c)[0] != "C" for c in got[name] if c not in JOINERS
+        )
+    assert got["kind"] in ("movie", "other", None)
     assert got["format"] is None or got["format"] in SCAN_FORM.formats
     assert got["year"] is None or MIN_YEAR <= got["year"] <= MAX_YEAR
     assert 0 <= got["certainty"] <= 1
@@ -86,7 +89,17 @@ def test_any_answer_gives_a_safe_result_or_a_scan_error(answer: object) -> None:
 
 
 @pytest.mark.parametrize(
-    "answer", [None, [], "Heat", {}, {"title": ""}, {"title": " - "}, {"title": 5}]
+    "answer",
+    [
+        None,
+        [],
+        "Heat",
+        {},
+        {"title": ""},
+        {"title": " - "},
+        {"title": True},
+        {"title": 10**9},
+    ],
 )
 def test_an_answer_with_no_title_is_an_error(answer: object) -> None:
     with pytest.raises(ScanError) as err:
@@ -100,10 +113,21 @@ def test_an_answer_with_no_title_is_an_error(answer: object) -> None:
         ("title", "  The\n\tMatrix\x00 ", "The Matrix"),
         ("title", "x" * 999, "x" * MAX_TITLE),
         ("creator", "y" * 999, "y" * MAX_SHORT),
-        ("kind", "game", "movie"),
+        ("title", 1984, "1984"),
+        ("title", 300, "300"),
+        ("title", "Ref\u00adrigerator\u202e", "Refrigerator"),
+        (
+            "title",
+            "\u0645\u06cc\u200c\u062e",
+            "\u0645\u06cc\u200c\u062e",
+        ),
+        ("kind", "game", None),
+        ("kind", None, None),
+        ("kind", " Other", "other"),
+        ("format", "DVD", "dvd"),
         ("kind", "other", "other"),
         ("label", "Vinyl", "Vinyl"),
-        ("kind", ["movie"], "movie"),
+        ("kind", ["movie"], None),
         ("format", "vhs", None),
         ("year", "1995", 1995),
         ("year", 1995.0, 1995),
@@ -178,6 +202,8 @@ def test_the_form_tells_the_ai_about_the_kinds() -> None:
         (None, ""),
         (True, ""),
         ("٩317731009334", ""),
+        ("0000000000000", ""),
+        ("00000000", ""),
     ],
 )
 def test_barcode(value: object, want: str) -> None:
@@ -186,6 +212,7 @@ def test_barcode(value: object, want: str) -> None:
 
 @given(st.text(alphabet="0123456789", min_size=11, max_size=12))
 def test_exactly_1_check_digit_is_correct(digits: str) -> None:
+    assume(digits.strip("0"))
     assert sum(bool(valid_barcode(digits + d)) for d in "0123456789") == 1
 
 

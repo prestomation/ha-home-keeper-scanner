@@ -5,7 +5,8 @@ Each companion has the files of 1 release in its own folders and puts them in it
 ## Goals
 
 - **G1. No companion needs another one.** A user can update them in any order.
-- **G2. A copy cannot drift.** A test in the companion fails if a file is not the released one.
+- **G2. A copy cannot drift.** A test in the companion fails if a file is not the one in
+  the lock file, and only `kit.py update` writes that file.
 
 ## Design
 

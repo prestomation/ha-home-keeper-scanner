@@ -16,8 +16,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import shutil
 import sys
+import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
@@ -57,14 +57,22 @@ def build(root: Path, out: Path) -> Path:
     extra = {MANIFEST: manifest.encode(), "LICENSE": (root / "LICENSE").read_bytes()}
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in sorted({**files, **extra}.items()):
-            archive.writestr(zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0)), data)
+            info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(info, data)
     return target
+
+
+def inside(path: str) -> bool:
+    """True if a path stays below the folder of the companion, on each system."""
+    parts = PurePosixPath(path).parts
+    strange = path.startswith("/") or ".." in parts or set(path) & {"\\", ":"}
+    return bool(parts) and not strange
 
 
 def _target(folders: dict[str, str], name: str) -> str:
     part, _, rest = name.partition("/")
-    path = PurePosixPath(rest)
-    if part not in folders or not rest or path.is_absolute() or ".." in path.parts:
+    if part not in folders or not inside(rest):
         raise SystemExit(f"{name} is not a file of the scanner")
     return f"{folders[part]}/{rest}"
 
@@ -72,6 +80,8 @@ def _target(folders: dict[str, str], name: str) -> str:
 def update(root: Path, release: Path) -> str:
     """Replace the copy in a companion with a release. Return the version."""
     lock = json.loads((root / LOCK).read_text())
+    if not all(inside(folder) for folder in lock["folders"].values()):
+        raise SystemExit(f"{LOCK} names a folder outside the companion")
     with zipfile.ZipFile(release) as archive:
         manifest = json.loads(archive.read(MANIFEST))
         files = {name: archive.read(name) for name in manifest["files"]}
@@ -79,11 +89,20 @@ def update(root: Path, release: Path) -> str:
         if sha256(data) != manifest["files"][name]:
             raise SystemExit(f"{name} is not the file that the release names")
     targets = {_target(lock["folders"], name): data for name, data in files.items()}
-    for folder in lock["folders"].values():
-        shutil.rmtree(root / folder, ignore_errors=True)
-    for path, data in targets.items():
-        (root / path).parent.mkdir(parents=True, exist_ok=True)
-        (root / path).write_bytes(data)
+    if {name.partition("/")[0] for name in files} != set(lock["folders"]):
+        raise SystemExit("The release does not have all parts of the scanner")
+    # Write all files first, so a full disk leaves the old copy as it was.
+    with tempfile.TemporaryDirectory(dir=root) as temporary:
+        new, old = Path(temporary, "new"), Path(temporary, "old")
+        for path, data in targets.items():
+            (new / path).parent.mkdir(parents=True, exist_ok=True)
+            (new / path).write_bytes(data)
+        for folder in lock["folders"].values():
+            (old / folder).parent.mkdir(parents=True, exist_ok=True)
+            (root / folder).parent.mkdir(parents=True, exist_ok=True)
+            if (root / folder).exists():
+                (root / folder).rename(old / folder)
+            (new / folder).rename(root / folder)
     lock["version"] = manifest["version"]
     lock["files"] = {path: sha256(data) for path, data in sorted(targets.items())}
     (root / LOCK).write_text(json.dumps(lock, indent=2) + "\n")

@@ -29,7 +29,7 @@ SIZES = {
 
 def fit(width: int, height: int, side: str) -> tuple[int, int]:
     """The size of the stored photo. A small photo stays as it is."""
-    scale = min(1.0, SIZES[side].pixels / max(width, height))
+    scale = min(1.0, SIZES[side].pixels / max(width, height, 1))
     return max(1, round(width * scale)), max(1, round(height * scale))
 
 

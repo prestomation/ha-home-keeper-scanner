@@ -33,37 +33,45 @@ entity if it can be used now. With the setting AI and no entity that can be used
 | `failed` | There is no reading. `note` says why |
 | `done` | The item is in the library, and a request is still open |
 
-- 1 request is open at a time, because a model at home often handles only 1.
+- 1 request is open at a time, because a model at home often handles only 1. A request still counts
+  after the user deletes its row, because the AI still works on it (`Queue.open`).
 - The user can read a row on the phone while the AI works. The answer of the AI then comes as a
-  second reading, and the screen does not change by itself.
+  second reading, and the screen does not change by itself. If the row still waits, a title from
+  the phone takes it out of the line, and no title leaves it there.
+- A row fails only if it has no reading at all. An error on a second try keeps the first reading.
 - An answer that comes after the item was added is a proposal for that item.
-- A restart of Home Assistant stops the open request. The row keeps its photos and the note
-  `scan_stopped`. Only a tap sends it again.
+- A restart of Home Assistant stops the open request. The row keeps its photos and its readings. A
+  row that was being read gets the note `scan_stopped`. Only a tap sends it again.
+- There is no time limit, so an AI that never answers holds the line. The companion must show the
+  open request with a button to stop it, which cancels the call and uses `fail`.
 - A row that nobody confirms goes away after 30 days. A row that waits for the AI stays.
 - After 3 answers, `estimate` tells about how long a row needs, from the last 9 times of this AI.
 
 **Read again.** `queue.read_again` makes a row for an item of the library. An item has 1 row at
-most. `proposal.compare` gives the fields that differ. A field that the user typed is marked and
-not selected. `proposal.accept` refuses a field that changed after the user saw it. Only the
-fields in `proposal.FIELDS` can change, so a shelf, a copy, a loan or a note never does.
+most. If that row still waits, the new photos and the new reader count. `proposal.compare` gives
+the fields that differ. A field that the user typed is marked and not selected. `proposal.accept`
+refuses a field that changed after the user saw it. Only the fields in `proposal.FIELDS` can
+change, so a shelf, a copy, a loan or a note never does.
 
 **Photos.** They stay with the item. `photos.SIZES` has the size for each side. 500 items with a
 cover and a spine need about 64 MB, or about 122 MB with the back.
 
 **The form for the AI.** `extract.structure` makes the form from the kinds of the companion.
-`extract.instructions` puts the text in the call as 1 JSON value. `extract.clean` takes only
-known fields of a limited size from the answer.
+`extract.instructions` puts the text in the call as 1 JSON value. `extract.clean` takes only known
+fields of a limited size from the answer. An unknown kind is empty, so it never changes an item.
 
-**Find the title.** `title.ts` drops lines with only package words and web addresses. A line that
-looks like a code gets half the score, because some titles look the same ("THX 1138"). It joins lines
-that are near each other, have about the same size and read in the same direction.
+**Find the title.** `title.ts` drops lines with only package words, and lines with `www.` or
+`.com`. A line that looks like a code, or a word that is also a title ("Home"), gets half the
+score. A part such as "Vol. 2" joins the title near it. Lines join if they are near each other,
+have about the same size and read in the same direction. A title of 1 Latin letter ("M") is not
+found.
 
 **Count a reading.** `frames.FrameGate` gives a text when 2 readings agree. Numbers must be the
-same, so "Toy Story 3" counts after "Toy Story 2". "Aliens" after "Alien" looks like a wrong
-letter, so the user takes it with the camera button.
+same, also as words, so "Season Two" counts after "Season One". "Aliens" after "Alien" looks like
+a wrong letter, so the user takes it with the camera button.
 
 **Store.** `store.py` turns the queue into JSON for the storage of the companion. It refuses a
-queue of a newer format.
+queue of a newer format. A damaged row does not stop the others.
 
 ## One-way doors
 

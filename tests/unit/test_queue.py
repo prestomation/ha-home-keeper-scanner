@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -54,6 +55,8 @@ def test_add() -> None:
     assert q.find(filled(row(note="x")), "a") == row(state=q.WAITING)
     with refused("scan_exists"):
         filled(row(), row())
+    with refused("scan_exists"):
+        filled(row("a", item_id="i"), row("b", item_id="i"))
     with refused("scan_nothing_to_send"):
         filled(row(photos=()))
     with refused("scan_nothing_to_send"):
@@ -99,7 +102,7 @@ def test_an_answer_that_nobody_asked_for_has_no_effect() -> None:
     assert q.answer(queue, "r9", {"title": "x"}, 20) == queue
     assert q.fail(queue, "r9", "ai_failed", 20) == queue
     gone, _ = q.remove(queue, "a")
-    assert q.answer(gone, "r1", {"title": "x"}, 20) == gone
+    assert q.answer(gone, "r1", {"title": "x"}, 20) == q.Queue()
 
 
 def test_the_user_reads_on_the_phone_while_the_ai_works() -> None:
@@ -125,7 +128,15 @@ def test_the_user_reads_on_the_phone_while_the_ai_works() -> None:
 def test_the_phone_finds_no_title() -> None:
     queue = q.read_on_phone(filled(row()), "a", {}, None, 5)
     got = q.find(queue, "a")
-    assert (got.state, got.note, got.changed) == (q.FAILED, "scan_no_title", 5)
+    # The AI can still find it.
+    assert (got.state, got.note, got.changed) == (q.WAITING, "", 5)
+    alone = filled(row(reader=ON_PHONE))
+    got = q.find(q.read_on_phone(alone, "a", {}, None, 5), "a")
+    assert (got.state, got.note) == (q.FAILED, "scan_no_title")
+    assert got.texts == {"cover": "HEAT"}
+    stopped = q.restart(sent(row()), 20)
+    got = q.find(q.read_on_phone(stopped, "a", {}, None, 21), "a")
+    assert got.note == "scan_stopped"
     ready = q.answer(sent(row()), "r1", {"title": "AI"}, 20)
     same = q.find(q.read_on_phone(ready, "a", {}, None, 21), "a")
     assert (same.state, same.shown) == (q.READY, 0)
@@ -213,7 +224,8 @@ def test_read_again() -> None:
     with refused("scan_gone"):
         q.read_again(queue, row("b"))
     # 2 taps, 1 request.
-    assert q.read_again(queue, row("b", item_id="i1")) == (queue, "a")
+    again = row("b", item_id="i1", photos=row("a").photos)
+    assert q.read_again(queue, again) == (queue, "a")
     queue, _ = q.start(queue, "r1", 10)
     assert q.read_again(queue, row("b", item_id="i1")) == (queue, "a")
     queue = q.answer(queue, "r1", {"title": "AI"}, 20)
@@ -237,6 +249,105 @@ def test_read_again_on_the_phone_keeps_the_open_proposal() -> None:
     )
     got = q.find(queue, row_id)
     assert (got.id, got.state, got.texts) == ("a", q.READY, {"cover": "HEAT"})
+
+
+def test_read_again_of_a_row_that_waits_takes_the_new_photos_and_reader() -> None:
+    queue = filled(row("x"), row("a", item_id="i1"))
+    fresh = row("b", item_id="i1", reader=TEXT, changed=9.0)
+    got = q.find(q.read_again(queue, fresh)[0], "a")
+    assert (got.state, got.photos, got.reader) == (q.WAITING, fresh.photos, TEXT)
+    assert got.changed == 9
+    phone_row = row("b", item_id="i1", reader=ON_PHONE, changed=9.0)
+    got = q.find(q.read_again(queue, phone_row)[0], "a")
+    assert (got.state, got.note, got.changed) == (q.FAILED, "", 9)
+
+
+def test_an_old_row_that_is_read_again_does_not_expire() -> None:
+    now = 31.0 * DAY
+    queue = filled(row(item_id="i1", reader=ON_PHONE, readings=(phone(),)))
+    fresh = row("b", item_id="i1", reader=ON_PHONE, changed=now)
+    queue, _ = q.read_again(queue, fresh)
+    assert q.expire(queue, now) == (queue, ())
+
+
+def test_a_second_try_that_fails_keeps_the_first_reading() -> None:
+    ready = q.answer(sent(row()), "r1", {"title": "Heat"}, 20)
+    again = q.send_again(ready, "a", PICTURES, 21)
+    second, _ = q.start(again, "r2", 22)
+    for queue in (
+        q.fail(second, "r2", "ai_failed", 23),
+        q.restart(second, 23),
+        q.phone_only(again, 23),
+    ):
+        got = q.find(queue, "a")
+        assert got.reading is not None
+        assert (got.state, got.reading.fields["title"]) == (q.READY, "Heat")
+        assert got.note
+
+
+@pytest.mark.parametrize(
+    ("by", "shown", "want"),
+    [
+        ("ppa", -1, 1),
+        ("apa", -1, 1),
+        ("aa", -1, 1),
+        ("pp", 0, 0),
+        ("ap", 0, 0),
+        ("aap", 1, 1),
+    ],
+)
+def test_the_reading_that_stays_after_an_error(by: str, shown: int, want: int) -> None:
+    kinds = {"p": q.BY_PHONE, "a": q.BY_AI}
+    readings = tuple(
+        q.Reading(by=kinds[b], at=i, fields={"title": str(i)}) for i, b in enumerate(by)
+    )
+    queue = sent(row(readings=readings, shown=shown))
+    got = q.find(q.fail(queue, "r1", "ai_failed", 20), "a")
+    assert (got.state, got.shown, got.note) == (q.READY, want, "ai_failed")
+
+
+def test_photos_deleted_keeps_an_open_proposal() -> None:
+    ready = q.answer(sent(row(item_id="i1")), "r1", {"title": "Heat"}, 20)
+    queue = q.photos_deleted(q.send_again(ready, "a", PICTURES, 21), "i1")
+    assert q.find(queue, "a").state == q.READY
+
+
+@pytest.mark.parametrize("how", ["remove", "item_deleted"])
+def test_the_ai_still_works_for_a_row_that_is_gone(how: str) -> None:
+    queue = sent(row("a"), row("b"))
+    if how == "remove":
+        queue, _ = q.remove(queue, "a")
+    else:
+        queue = q.item_deleted(q.confirm(queue, "a", "i1", 11), "i1")
+    assert [r.id for r in queue.open] == ["r1"]
+    assert q.start(queue, "r2", 12) == (queue, None)
+    assert load(dump(queue)) == queue
+    times = {"ai_task.big|pictures": (60.0,) * 3}
+    timed = q.Queue(rows=queue.rows, open=queue.open, times=times)
+    assert q.estimate(timed, "b", 20) == 110
+    for done in (
+        q.answer(queue, "r1", {"title": "x"}, 20),
+        q.fail(queue, "r1", "ai_failed", 20),
+        q.restart(queue, 20),
+    ):
+        assert done.open == ()
+        started = q.start(done, "r2", 21)[1]
+        assert started is not None
+        assert started.id == "b"
+
+
+def test_an_item_has_1_row() -> None:
+    queue = q.add(sent(row("a")), row("b", item_id="i1"))
+    with refused("scan_already_added"):
+        q.confirm(queue, "a", "i1", 20)
+
+
+def test_an_estimate_counts_an_open_request_of_a_later_row() -> None:
+    queue = filled(row("a", reader=ON_PHONE), row("b"))
+    queue, _ = q.start(queue, "r1", 0)
+    queue = q.send_again(queue, "a", PICTURES, 1)
+    queue = q.Queue(rows=queue.rows, times={"ai_task.big|pictures": (60.0,) * 3})
+    assert q.estimate(queue, "a", 1) == 119
 
 
 def test_read_again_while_the_first_request_is_open() -> None:
@@ -373,6 +484,7 @@ def test_problems_finds_each_broken_rule() -> None:
         (row(state=q.READING),),
         (row(state=q.READY),),
         (row(state=q.READY, readings=(phone(),), shown=1),),
+        (row(state=q.FAILED, readings=(phone(),)),),
         (row(state=q.DONE, item_id="i"),),
         (row(state=q.DONE, request=request),),
     ]
@@ -391,3 +503,28 @@ def test_store() -> None:
     assert load(data).rows[0].target == {"shelf_id": "s"}
     with pytest.raises(NewerFormat):
         load(data | {"format": FORMAT + 1})
+
+
+def test_1_damaged_row_does_not_stop_the_others() -> None:
+    queue = filled(row("a"), row("b", readings=(phone(),)), row("c"))
+    data = dump(queue)
+    a, b, c = data["rows"]
+    extra = a | {"new": 1, "reader": a["reader"] | {"new": 1}}
+    assert load(data | {"rows": [extra, b, c], "new": 1}) == queue
+    assert load({"rows": data["rows"]}) == queue
+    lost = {k: v for k, v in c.items() if k != "id"}
+    done = c | {"state": "done", "id": "d"}
+    wrong = [a | {"state": "zzz"}, b | {"shown": 7, "state": "ready"}, lost, done, 5]
+    got = load(data | {"rows": wrong})
+    assert [(r.id, r.state, r.note) for r in got.rows] == [
+        ("a", q.FAILED, "scan_stopped"),
+        ("b", q.READY, "scan_stopped"),
+    ]
+    assert got.rows[0].photos == queue.rows[0].photos
+    assert q.problems(got) == []
+
+
+def test_a_mapping_of_another_type_can_be_stored() -> None:
+    target = MappingProxyType({"shelf_id": "s"})
+    stored = dump(filled(row(target=target)))["rows"][0]
+    assert stored["target"] == {"shelf_id": "s"}

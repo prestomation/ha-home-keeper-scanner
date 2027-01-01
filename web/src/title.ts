@@ -5,51 +5,67 @@
 
 import type { Candidate, TextLine } from './types';
 
-/** Words of the package, not of the title. A line of only these words is not a title. */
+/** Words of the package. A line of only these words is not a title. */
 const PACKAGE_WORDS = new Set(
   `dvd video bluray blu ray disc disk discs uhd 4k ultra hd hdr dolby digital dts surround
   stereo mono ntsc pal region widescreen fullscreen anamorphic letterbox vhs hifi cd compact
-  audio lp collectors collector edition special features feature deluxe limited anniversary
-  steelbook remastered unrated extended rated pg r u ma g nr m tv mature teen everyone esrb
-  pegi cero usk bbfc fsk ps1 ps2 ps3 ps4 ps5 playstation xbox 360 one series nintendo switch
-  wii ds 3ds gamecube sega sony microsoft ea activision universal paramount mgm warner bros
-  disney pictures home entertainment studios volume vol season box set includes exclusive to
-  only on recommended for audiences persons under years and over parental guidance general
-  exhibition classification isbn penguin harpercollins collins`
+  audio lp collectors edition features feature anniversary
+  steelbook remastered unrated extended rated pg nr tv esrb
+  pegi cero usk bbfc fsk ps1 ps2 ps3 ps4 ps5 playstation xbox 360 nintendo
+  wii ds 3ds gamecube sega sony microsoft ea activision paramount mgm warner bros
+  disney pictures entertainment studios volume vol season set includes
+  recommended audiences parental guidance exhibition classification isbn penguin harpercollins collins`
+    .trim()
+    .split(/\s+/),
+);
+/** Words of the package that are also titles, such as "Home", "The Box" and "Everyone". */
+const WEAK_WORDS = new Set(
+  `collector special deluxe limited r u ma g m mature teen everyone one series switch
+  universal home box exclusive only persons under years over general for`
     .trim()
     .split(/\s+/),
 );
 const SMALL_WORDS = new Set('the a an of and in on to with'.split(' '));
+/** "Vol. 2", "Season Two", "III" or "12": it tells which part of a series this is. */
+const PART =
+  /^(?:(vol|volume|season|part|book|chapter|episode|series|no|band|teil|staffel|tome|saison|partie|parte|temporada) )?(\p{Nd}{1,3}|[ivx]+|one|two|three|four|five|six|seven|eight|nine|ten)$/u;
 const MIN_CONF = 0.5;
 const MAX_LINES = 6;
 /** The score of a line that looks like a code is multiplied by this. */
 const DOUBT = 0.5;
 
-/** The text for a comparison: small letters, no accents, no marks. */
+/**
+ * The text for a comparison: small letters, no accents, no marks. Only the accents of
+ * Latin, Greek and Cyrillic go away, because a mark of Hindi or Japanese is a sound.
+ */
 export function normalizeText(text: string): string {
   return text
     .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
     .toLowerCase()
     .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
+    .replace(/[\u0300-\u036f]/g, '')
+    .normalize('NFC')
     .replace(/ß/g, 'ss')
     .replace(/ø/g, 'o')
     .replace(/[’'`´]/g, '')
     .replace(/[&+]/g, ' and ')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ')
     .trim();
 }
 
-/** True if a line is not a title: only package words, a web address or a time. */
+const all = (words: string[], ...sets: Array<Set<string>>): boolean =>
+  words.every((w) => /^\d{1,3}$/.test(w) || sets.some((s) => s.has(w)));
+
+/** True if a line is not a title: package words, a web address, a time or a long code. */
 export function isNoise(text: string): boolean {
   const words = normalizeText(text).split(' ').filter(Boolean);
   const letters = (text.match(/\p{L}/gu) ?? []).length;
-  if (letters < 2) return !/^\p{L}?-?\d{3,4}$/u.test(text.trim());
-  if (
-    words.some((w) => PACKAGE_WORDS.has(w)) &&
-    words.every((w) => PACKAGE_WORDS.has(w) || SMALL_WORDS.has(w) || /^\d{1,3}$/.test(w))
-  ) {
+  const digits = (text.match(/\p{N}/gu) ?? []).length;
+  if (words.length === 0) return true;
+  if (letters < 2 && !/^\d{1,2}\/\d{1,2}\/\d{2}$/.test(text.trim())) {
+    if (digits > 4 || (digits === 0 && !/\p{Script=Han}/u.test(text))) return true;
+  }
+  if (words.some((w) => PACKAGE_WORDS.has(w)) && all(words, PACKAGE_WORDS, WEAK_WORDS, SMALL_WORDS)) {
     return true;
   }
   if (/\d:\d\d/.test(text) && !/\p{L}{4}/u.test(text)) return true;
@@ -57,11 +73,22 @@ export function isNoise(text: string): boolean {
 }
 
 /**
- * True if a line looks like a product code or a number, such as "D2 34567" or "1917".
- * Some titles look the same ("THX 1138", "U-571"), so the line stays, with a low score.
+ * True if a line looks like a code, a number or a word of the package, such as "D2 34567",
+ * "1917" or "Home". Some of them are titles, so the line stays, with a low score.
  */
 export function isDoubtful(text: string): boolean {
-  return /^[A-Z]{0,8}[\s-]*\d[\dA-Z\s./-]{1,}$/.test(text.trim()) && !/\d.*[A-Z]{3}/.test(text);
+  const line = text.trim();
+  const words = normalizeText(line).split(' ').filter(Boolean);
+  if (words.some((w) => WEAK_WORDS.has(w)) && all(words, WEAK_WORDS, SMALL_WORDS)) return true;
+  if (/^[A-Z]{4,}[\s-]?\d{1,2}$/.test(line)) return false;
+  return /^[A-Z]{0,8}[\s-]*\d[\dA-Z\s./-]*$/.test(line) && !/\d.*[A-Z]{3}/.test(line);
+}
+
+/** True if a line only tells the part of a series. With `word`, a number alone is not enough. */
+export function isPart(text: string, word = false): boolean {
+  const found = PART.exec(normalizeText(text));
+  if (!found) return false;
+  return !!found[1] || (!word && /^(\p{Nd}+|[ivx]+)$/u.test(found[2]));
 }
 
 /** True if `b` continues `a`: in the same row, or in the next row. */
@@ -115,19 +142,27 @@ function blocks(lines: TextLine[], minRatio: number): TextLine[][] {
 }
 
 const area = (line: TextLine): number => line.w * line.h;
+const joined = (lines: TextLine[]): string =>
+  lines.map((l) => l.text).join(' ').replace(/\s+/g, ' ').trim();
 
 /** The title candidates, best first, with at most `max` items and no doubles. */
 export function titleCandidates(lines: TextLine[], max = 6): Candidate[] {
-  const good = lines.filter((l) => l.conf >= MIN_CONF && l.w > 0 && l.h > 0 && !isNoise(l.text));
-  const tallest = Math.max(0, ...good.map((l) => l.h));
-  const largest = Math.max(0, ...good.map(area));
+  const clear = lines.filter((l) => l.conf >= MIN_CONF && l.w > 0 && l.h > 0);
+  const parts = clear.filter((l) => isPart(l.text));
+  const good = clear.filter((l) => !isPart(l.text) && !isNoise(l.text));
+  const numbers = parts.filter((l) => !isPart(l.text, true));
+  const tallest = Math.max(0, ...[...good, ...numbers].map((l) => l.h));
+  const largest = Math.max(0, ...[...good, ...numbers].map(area));
   const out = new Map<string, Candidate>();
+  const put = (text: string, score: number): void => {
+    const key = normalizeText(text);
+    if ((out.get(key)?.score ?? -1) < score) out.set(key, { text, score });
+  };
   const add = (block: TextLine[], weight: number): void => {
     if (block.length > MAX_LINES) return;
-    const text = block.map((l) => l.text).join(' ').replace(/\s+/g, ' ').trim();
+    const text = joined(block);
     const key = normalizeText(text);
     const letters = key.replace(/ /g, '').length;
-    if (letters < 2) return;
     const total = block.reduce((sum, l) => sum + area(l), 0);
     const mean = (value: (l: TextLine) => number): number =>
       block.reduce((sum, l) => sum + value(l) * area(l), 0) / total;
@@ -136,11 +171,16 @@ export function titleCandidates(lines: TextLine[], max = 6): Candidate[] {
     if (letters < 4) score *= 0.6;
     if (isDoubtful(text)) score *= DOUBT;
     if (key.split(' ').length > 9) score *= 0.5;
-    if ((out.get(key)?.score ?? -1) < score) out.set(key, { text, score });
+    put(text, score);
+    const near = parts.filter((p) =>
+      block.some((l) => continues(l, p, isPart(p.text, true) ? 0.2 : 0.5)),
+    );
+    if (near.length > 0) put(joined(readingOrder([...block, ...near])), score * 1.02);
   };
   for (const block of blocks(good, 0.6)) add(block, 1.05);
   for (const block of blocks(good, 0.3)) add(block, 0.95);
   for (const line of good) add([line], 0.9);
+  for (const line of numbers) put(line.text.trim(), 0.9 * (line.h / tallest) * line.conf ** 2 * DOUBT * 0.6);
   return [...out.values()].sort((a, b) => b.score - a.score).slice(0, max);
 }
 

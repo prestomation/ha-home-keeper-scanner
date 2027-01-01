@@ -22,7 +22,15 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r requirements-test.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: mypy
       - run: pytest
+      - run: npm run typecheck
+      - run: npm test
       - name: Publish the release file
         run: |
           version="$(cat VERSION)"

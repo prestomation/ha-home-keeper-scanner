@@ -20,6 +20,7 @@ def test_fit() -> None:
     assert fit(600, 3000, "spine") == (256, 1280)
     assert fit(300, 200, "back") == (300, 200)
     assert fit(8000, 1, "cover") == (960, 1)
+    assert fit(0, 0, "cover") == (1, 1)
 
 
 @given(pixels, pixels, st.sampled_from(SIDES))
