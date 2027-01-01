@@ -58,13 +58,13 @@ raises, so the runner knows. The companion must use it for the queue.
 
 ## One-way doors
 
-- The keys of the notes and errors, whose texts are in `web/src/screen/lang/`. From the AI call:
+- The keys of the notes, whose texts are in `web/src/screen/lang/`. From the AI call:
   `ai_not_chosen`, `ai_gone`, `ai_not_available`, `ai_cannot_read`, `ai_no_pictures`,
   `scan_no_text`, `scan_no_title`, `scan_too_many_pictures`, `scan_ai_not_allowed` and
   `scan_ai_failed`. From the queue: `scan_not_saved`, `scan_new_photo`, `scan_stopped`,
-  `scan_no_photos`,
-  `scan_phone_only`, `scan_gone`, `scan_exists`, `scan_busy`, `scan_nothing_to_send` and
-  `scan_already_added`.
+  `scan_no_photos` and `scan_phone_only`. From `readers.py`: also `ai_not_wanted`.
+- The keys of the errors, which each companion translates: `scan_gone`, `scan_exists`, `scan_busy`,
+  `scan_nothing_to_send` and `scan_already_added`.
 - The results of `Camera.start`: `ok`, `insecure`, `denied`, `busy`, `missing`, `unsupported` and
   `stopped`.
 - The module name `scan-kit-files` in the bundle of a companion.
