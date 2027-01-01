@@ -1,0 +1,120 @@
+// Does the test in a real browser with a drawn shelf, and proves that the page is offline.
+
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { extname, join } from 'node:path';
+
+import { chromium } from 'playwright';
+
+const ROOT = 'dist/demo';
+// The page is not at the root of its host, as on GitHub Pages.
+const BASE = '/ha-home-keeper-scanner/';
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json' };
+const asked = [];
+const server = createServer((request, response) => {
+  asked.push(request.url);
+  const file = join(ROOT, request.url.slice(BASE.length) || 'index.html');
+  if (!request.url.startsWith(BASE) || !existsSync(file)) return response.writeHead(404).end();
+  return response.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
+});
+await new Promise((done) => server.listen(0, done));
+const origin = `http://localhost:${server.address().port}`;
+
+/** The camera shows 3 drawn spines. */
+function fakeCamera() {
+  const canvas = Object.assign(document.createElement('canvas'), { width: 1080, height: 1080 });
+  const ctx = canvas.getContext('2d');
+  const draw = () => {
+    ctx.fillStyle = '#2f2118';
+    ctx.fillRect(0, 0, 1080, 1080);
+    [['SALT ROAD', '#8f4526'], ['KITE SEASON', '#44612a'], ['HARBOR LIGHTS', '#6a2f5f']].forEach(([title, color], i) => {
+      const x = 290 + i * 170 + Math.sin(performance.now() / 400) * 3;
+      ctx.fillStyle = color;
+      ctx.fillRect(x, 90, 160, 910);
+      ctx.save();
+      ctx.translate(x + 80, 560);
+      ctx.rotate(Math.PI / 2);
+      ctx.fillStyle = '#f5f1e6';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = 'bold 74px sans-serif';
+      ctx.fillText(title, 0, 0);
+      ctx.restore();
+    });
+    setTimeout(draw, 60);
+  };
+  draw();
+  const stream = canvas.captureStream(15);
+  Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => stream.clone() } });
+}
+
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+try {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, permissions: ['clipboard-read', 'clipboard-write'], deviceScaleFactor: process.env.SHOTS ? 2 : 1 });
+  await context.addInitScript(fakeCamera);
+  const page = await context.newPage();
+  const shot = async (name) => process.env.SHOTS && page.screenshot({ path: join(process.env.SHOTS, `demo-${name}.png`) });
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.on('console', (message) => /content security policy/i.test(message.text()) && errors.push(message.text()));
+  await page.goto(`${origin}${BASE}`);
+  await page.locator('#start:enabled').waitFor({ timeout: 60000 });
+  const loaded = asked.length;
+  await shot('start');
+
+  await page.fill('#phone', 'Test phone');
+  await page.click('#start');
+  const row = page.locator('.hks-row');
+  await row.first().waitFor({ timeout: 60000 });
+  assert.match(await row.first().innerText(), /kite season/i);
+  await shot('scan');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+  for (let i = 0; i < 6; i++) await page.click('[data-result=good]');
+  await page.getByText('Reading with AI: Pretend AI').waitFor();
+  // A tap just after an automatic picture of the same spine makes no second one.
+  await page.waitForTimeout(2100);
+  await page.click('[data-act=take]');
+  await page.locator('.hks-row', { hasText: 'Reading' }).waitFor({ timeout: 30000 });
+  await shot('ai');
+  await page.click('[data-result=bad]');
+  await page.click('[data-result=good]');
+  await page.fill('[data-note=queue]', 'It was <b>slow</b>');
+  await page.click('#copy');
+  await page.getByText('The report is copied.').waitFor();
+  await shot('results');
+  const report = await page.evaluate(() => navigator.clipboard.readText());
+  console.log(report);
+  assert.match(report, /Phone: Test phone/);
+  assert.match(report, /7\. A slow AI: NOT GOOD\n {3}Note: It was <b>slow<\/b>/);
+  assert.match(report, /readings, middle \d+ ms/);
+  assert.match(report, /Picture: spine, automatic, "KITE SEASON"/i);
+  assert.deepEqual(errors, [], 'the page breaks no rule of its policy');
+
+  // The whole test asked the server for nothing, and the browser refuses each way out.
+  assert.equal(asked.length, loaded, 'no network call after the load');
+  const ways = await page.evaluate(async (url) => {
+    const blocked = (start) => new Promise((done) => start(() => done('blocked'), () => done('sent')));
+    const code = `fetch('${url}worker').then(() => postMessage('sent'), () => postMessage('blocked'))`;
+    const worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })), { type: 'module' });
+    return [
+      await fetch(`${url}fetch`).then(() => 'sent', () => 'blocked'),
+      await blocked((no, yes) => Object.assign(new Image(), { onerror: no, onload: yes, src: `${url}image` })),
+      await import(`${url}script.js`).then(() => 'sent', () => 'blocked'),
+      await new Promise((done) => (worker.onmessage = (event) => done(event.data))),
+      navigator.sendBeacon(`${url}beacon`, 'x') && 'asked',
+    ];
+  }, `${origin}${BASE}`);
+  await page.waitForTimeout(500);
+  assert.deepEqual(ways.slice(0, 4), ['blocked', 'blocked', 'blocked', 'blocked']);
+  assert.equal(asked.length, loaded, 'the server got nothing');
+
+  // A new start keeps the results.
+  await page.reload();
+  await page.click('#see');
+  assert.match(await page.inputValue('textarea'), /started 2 time/);
+  console.log('passed');
+} finally {
+  await browser.close();
+  server.close();
+}

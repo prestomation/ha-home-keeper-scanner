@@ -8,7 +8,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "mutation": "stryker run",
-    "e2e": "rollup -c web/e2e/rollup.config.mjs && node web/e2e/run.mjs"
+    "e2e": "rollup -c web/e2e/rollup.config.mjs && node web/e2e/run.mjs",
+    "demo": "rollup -c web/demo/rollup.config.mjs && node web/demo/run.mjs"
   },
   "devDependencies": {
     "@rollup/plugin-json": "^6.2.0",
