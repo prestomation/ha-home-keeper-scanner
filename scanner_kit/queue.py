@@ -36,6 +36,8 @@ BY_AI = "ai"
 BY_PHONE = "phone"
 #: An unconfirmed row goes away after this number of days with no change.
 KEEP_DAYS = 30
+#: After an automatic picture, the user has this many seconds to remove it.
+HOLD_SECONDS = 5
 _TIMES = 9
 
 
@@ -98,6 +100,8 @@ class Row:
     note: str = ""
     """Why an AI result is not there, as a translation key."""
     item_id: str | None = None
+    hold: float = 0.0
+    """The row does not go to the AI before this time. 0 is at once."""
 
     @property
     def reading(self) -> Reading | None:
@@ -179,6 +183,25 @@ def add(queue: Queue, row: Row) -> Queue:
     elif not _can_send(row, row.reader):
         raise QueueError("scan_nothing_to_send")
     return replace(queue, rows=(*queue.rows, clean))
+
+
+def add_photo(
+    queue: Queue, row_id: str, photo: Photo, text: str, reader: Reader, now: float
+) -> Queue:
+    """The user took 1 more photo of the item, such as the back.
+
+    A row that waits goes to the AI with all its photos. A row that has a result goes
+    to the AI again, because the user asked for it with this photo.
+    """
+    row = find(queue, row_id)
+    if row.state not in (WAITING, READY, FAILED) or row.request is not None:
+        raise QueueError("scan_busy")
+    photos = (*(p for p in row.photos if p.side != photo.side), photo)
+    texts = {**row.texts, photo.side: text} if text else row.texts
+    queue = _put(queue, replace(row, photos=photos, texts=texts, changed=now))
+    if row.state == WAITING or not reader.is_ai:
+        return queue
+    return send_again(queue, row_id, reader, now)
 
 
 def read_again(queue: Queue, row: Row) -> tuple[Queue, str]:
@@ -332,12 +355,25 @@ def start(
     if len(_requests(queue)) >= limit:
         return queue, None
     for row in queue.rows:
-        if row.state != WAITING:
+        if row.state != WAITING or held(row, now):
             continue
         request = Request(id=request_id, started=now, reader=row.reader)
         row = replace(row, state=READING, request=request, changed=now)
         return _put(queue, row), row
     return queue, None
+
+
+def held(row: Row, now: float) -> float:
+    """The seconds until the row can go. A clock that jumped back does not hold it."""
+    left = row.hold - now
+    return left if 0 < left <= HOLD_SECONDS else 0.0
+
+
+def next_start(queue: Queue, now: float, limit: int = 1) -> float | None:
+    """The seconds until a row can go to the AI, or None if no row waits for that."""
+    if len(_requests(queue)) >= limit:
+        return None
+    return min((held(r, now) for r in queue.rows if r.state == WAITING), default=None)
 
 
 def _with_request(queue: Queue, request_id: str) -> tuple[Row, Request] | None:
@@ -449,13 +485,14 @@ def _left(
     return total
 
 
+def certainty(row: Row) -> float:
+    """How sure the reading is that the user sees, from 0 to 1."""
+    return float(row.reading.fields.get("certainty") or 0.0) if row.reading else 0.0
+
+
 def to_confirm(queue: Queue) -> list[Row]:
     """The rows that are ready, the least sure first."""
-
-    def sure(row: Row) -> float:
-        return float(row.reading.fields.get("certainty") or 0.0) if row.reading else 0.0
-
-    return sorted((r for r in queue.rows if r.state == READY), key=sure)
+    return sorted((r for r in queue.rows if r.state == READY), key=certainty)
 
 
 def problems(queue: Queue, limit: int = 1) -> list[str]:

@@ -42,6 +42,8 @@ class Kind:
     """What it is, in English, for the AI."""
     creator: str
     """Who the creator is, in English, for the AI."""
+    home: str = ""
+    """The domain of the companion that keeps this kind, if it is not this one."""
 
 
 @dataclass(frozen=True)
@@ -126,6 +128,17 @@ def instructions(texts: Mapping[str, str], pictures: int) -> str:
 
 #: Persian and the languages of India need these 2 in a word.
 JOINERS = "\u200c\u200d"
+
+
+#: From this certainty, the screen says that the item belongs to another companion.
+SURE = 0.8
+
+
+def other_home(form: Form, fields: Mapping[str, Any]) -> str:
+    """The domain of the companion that keeps this item, or empty for this one."""
+    if (fields.get("certainty") or 0) < SURE:
+        return ""
+    return next((k.home for k in form.kinds if k.name == fields.get("kind")), "")
 
 
 def _words(value: Any, limit: int) -> str:

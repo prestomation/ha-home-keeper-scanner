@@ -30,5 +30,13 @@ export interface Box {
   t: number;
 }
 
+/** A part of a picture. `x` and `y` are its corner at the top left. */
+export interface Cut {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 /** The part of an item that the camera sees. */
 export type Side = 'cover' | 'spine' | 'back';

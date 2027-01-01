@@ -542,3 +542,54 @@ def test_a_mapping_of_another_type_can_be_stored() -> None:
     target = MappingProxyType({"shelf_id": "s"})
     stored = dump(filled(row(target=target)))["rows"][0]
     assert stored["target"] == {"shelf_id": "s"}
+
+
+def test_an_automatic_picture_waits_before_it_goes_to_the_ai() -> None:
+    queue = filled(row("a", hold=5), row("b"))
+    assert q.next_start(queue, 0) == 0
+    queue, first = q.start(queue, "r1", 0)
+    # The row behind it does not wait for it.
+    assert first is not None
+    assert first.id == "b"
+    assert q.next_start(queue, 0) is None
+    queue = q.answer(queue, "r1", {"title": "B"}, 1)
+    assert q.start(queue, "r2", 1) == (queue, None)
+    assert q.next_start(queue, 1) == 4
+    _, second = q.start(queue, "r2", 5)
+    assert second is not None
+    assert second.id == "a"
+
+
+def test_a_clock_that_jumped_back_does_not_hold_a_row() -> None:
+    queue = filled(row(hold=1000))
+    assert q.next_start(queue, 1000 - q.HOLD_SECONDS) == q.HOLD_SECONDS
+    assert q.next_start(queue, 0) == 0
+    assert q.next_start(q.Queue(), 0) is None
+
+
+BACK = q.Photo(file="back.jpg", side="back")
+
+
+def test_the_back_goes_with_a_row_that_waits() -> None:
+    queue = q.add_photo(filled(row(hold=3)), "a", BACK, "text", TEXT, 1)
+    got = q.find(queue, "a")
+    assert [p.side for p in got.photos] == ["cover", "back"]
+    assert got.texts == {"cover": "HEAT", "back": "text"}
+    assert (got.state, got.reader, got.changed) == (q.WAITING, PICTURES, 1)
+    again = q.Photo(file="new.jpg", side="back")
+    queue = q.add_photo(queue, "a", again, "", TEXT, 2)
+    assert q.find(queue, "a").photos[1:] == (again,)
+    assert q.find(queue, "a").texts["back"] == "text"
+
+
+def test_the_back_sends_a_row_with_a_result_again() -> None:
+    queue = q.answer(sent(row()), "r1", {"title": "Heat"}, 20)
+    got = q.find(q.add_photo(queue, "a", BACK, "", PICTURES, 21), "a")
+    assert (got.state, len(got.photos)) == (q.WAITING, 2)
+    alone = q.find(q.add_photo(queue, "a", BACK, "", ON_PHONE, 21), "a")
+    assert (alone.state, len(alone.photos)) == (q.READY, 2)
+
+
+def test_the_back_cannot_go_with_an_open_request() -> None:
+    with refused("scan_busy"):
+        q.add_photo(sent(row()), "a", BACK, "", PICTURES, 21)

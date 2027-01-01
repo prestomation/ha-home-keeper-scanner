@@ -55,6 +55,8 @@ class Choice:
 
     reader: Reader
     problem: str = ""
+    why: str = ""
+    """Why the phone reads, for the settings. It is also there with no problem."""
 
 
 def choose(
@@ -70,10 +72,11 @@ def choose(
 
     With the setting AI and no entity that can be used, the phone reads and ``problem``
     says why. Automatic has no problem: to read on the phone is normal there. A setting
-    that is not known is On this phone, because that sends nothing.
+    that is not known is On this phone, because that sends nothing. ``why`` has the
+    reason in all cases.
     """
     if setting not in (AUTOMATIC, AI):
-        return Choice(ON_PHONE)
+        return Choice(ON_PHONE, why="ai_not_wanted")
     wanted = (picked or preferred) if setting == AI else preferred
     entity = find(wanted) if wanted else None
     if not wanted:
@@ -87,4 +90,4 @@ def choose(
     else:
         pictures = bool(entity.features & SUPPORT_ATTACHMENTS)
         return Choice(Reader(entity.entity_id, entity.name, pictures))
-    return Choice(ON_PHONE, problem if setting == AI else "")
+    return Choice(ON_PHONE, problem if setting == AI else "", problem)

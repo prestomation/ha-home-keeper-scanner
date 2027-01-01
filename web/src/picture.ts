@@ -1,13 +1,6 @@
 // A still picture from the camera or from a file, cut to the guide frame.
 
-import type { Side } from './types';
-
-export interface Cut {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
+import type { Cut, Side } from './types';
 
 /** The shape of the guide frame, width divided by height. */
 const SHAPE: Record<Side, number> = { cover: 0.72, back: 0.72, spine: 0.16 };

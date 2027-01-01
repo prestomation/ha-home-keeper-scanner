@@ -7,7 +7,8 @@ import type { InferenceSession, Tensor } from 'onnxruntime-web/wasm';
 
 import { decodeSteps, isMixedScript, latinMask, type Reading } from './decode';
 import { convexHull, growBox, isTall, readingFrame, regions, smallestBox, type Point } from './geometry';
-import type { Box, TextLine } from './types';
+import { itemAt, shelfItems } from './shelf';
+import type { Box, Cut, TextLine } from './types';
 
 /** The numbers of the models, from their `inference.yml`. */
 const PIXEL_THRESHOLD = 0.2;
@@ -24,6 +25,11 @@ export interface OcrOptions {
   size?: number;
   /** Read only this many lines, the largest first. */
   maxLines?: number;
+  /**
+   * Read only the item at this place, such as 1 spine of a shelf. Each number is a part of
+   * the picture, from 0 to 1.
+   */
+  focus?: { x: number; y: number };
 }
 
 export interface OcrResult {
@@ -32,6 +38,10 @@ export interface OcrResult {
   ms: number;
   /** The number of lines that were found, before the limit. */
   found: number;
+  /** The items that stand side by side, if `focus` was given. */
+  items: Cut[];
+  /** The index of the item at `focus`, or -1. */
+  picked: number;
 }
 
 type MakeTensor = new (type: 'float32', data: Float32Array, dims: number[]) => Tensor;
@@ -50,10 +60,12 @@ export class Ocr {
     this.latin = latinMask(this.chars);
   }
 
-  async read(image: ImageBitmap, { size = 960, maxLines = 12 }: OcrOptions = {}): Promise<OcrResult> {
+  async read(image: ImageBitmap, { size = 960, maxLines = 12, focus }: OcrOptions = {}): Promise<OcrResult> {
     const start = performance.now();
     const found = (await this.find(image, size)).sort((a, b) => b.w * b.h - a.w * a.h);
-    const boxes = found.slice(0, maxLines);
+    const shelf = focus ? shelfItems(found, image.width, image.height) : [];
+    const picked = focus ? itemAt(shelf, focus.x * image.width, focus.y * image.height) : -1;
+    const boxes = (shelf[picked]?.boxes ?? (focus ? [] : found)).slice(0, maxLines);
     const { turn, known } = await this.direction(image, boxes.filter(isTall).slice(0, 3));
     const lines: TextLine[] = [];
     for (const box of boxes) {
@@ -61,7 +73,7 @@ export class Ocr {
       const reading = known.get(box) ?? (await this.readBox(image, box, boxTurn));
       if (reading.text) lines.push({ ...reading, ...readingFrame(box, boxTurn, image.width, image.height) });
     }
-    return { lines, ms: performance.now() - start, found: found.length };
+    return { lines, ms: performance.now() - start, found: found.length, items: shelf.map((s) => s.cut), picked };
   }
 
   /** Does the text of a spine read down (90) or up (-90)? Try both on the largest lines. */

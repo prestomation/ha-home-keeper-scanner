@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import gc
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -437,5 +438,39 @@ def test_an_error_of_a_listener_loses_nothing() -> None:
         await home.add("a")
         await home.end("a", {"title": "Heat"})
         assert q.find(home.saved[-1], "a").state == q.READY
+
+    run(body)
+
+
+def test_a_held_row_goes_when_its_time_is_over() -> None:
+    async def body() -> None:
+        home = Home()
+        home.clock = 100.0
+        held = replace(row("a"), hold=100.02)
+        await home.runner.put(q.add(home.runner.queue, held))
+        await settle()
+        assert home.asked == []
+        home.clock = 100.02
+        await asyncio.sleep(0.04)
+        assert home.asked == ["a"]
+
+    run(body)
+
+
+def test_a_held_row_that_is_removed_or_closed_is_not_sent() -> None:
+    async def body() -> None:
+        for end in ("remove", "close"):
+            home = Home()
+            held = replace(row("a"), hold=0.02)
+            await home.runner.put(q.add(home.runner.queue, held))
+            if end == "remove":
+                queue, _ = q.remove(home.runner.queue, "a")
+                await home.runner.put(queue)
+            else:
+                await home.runner.close()
+            home.clock = 1.0
+            await asyncio.sleep(0.04)
+            assert home.asked == []
+            assert home.runner._timer is None
 
     run(body)

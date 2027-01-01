@@ -64,9 +64,18 @@ describe('FrameGate', () => {
     expect(gate.push('Alien', 500 + AGREE_MS)).toBeNull();
     expect(gate.push('Alien', 499 + 2 * AGREE_MS)).toBe('Alien');
   });
-  it('gives the same item again after it was away', () => {
+  it('never gives the same item 2 times in a row', () => {
     const gate = new FrameGate();
     gate.accept('Heat', 0);
+    for (const day of [1, 2, 3]) expect(gate.push('Heat', day * 24 * 60 * 60 * 1000)).toBeNull();
+    gate.accept('HEAT', 1);
+    gate.accept('Alien', 2);
+    expect([gate.push('Heat', AWAY_MS + 1), gate.push('Heat', AWAY_MS + 2)]).toEqual([null, 'Heat']);
+  });
+  it('gives the same item again after another item and some time', () => {
+    const gate = new FrameGate();
+    gate.accept('Heat', 0);
+    gate.accept('Alien', 0);
     expect(gate.push('Heat', AWAY_MS - 1)).toBeNull();
     expect(gate.push('Heat', 2 * AWAY_MS - 1)).toBeNull();
     expect(gate.push('Heat', 2 * AWAY_MS)).toBe('Heat');
@@ -115,17 +124,12 @@ describe('FrameGate', () => {
     await fc.assert(fc.property(fc.array(step), (steps) => {
       const gate = new FrameGate();
       let now = 0;
-      let seen = 0;
-      let longest = 0;
       let count = 0;
       for (const [text, wait] of steps) {
         now += wait;
         if (gate.push(text, now)) count++;
-        if (!text) continue;
-        longest = Math.max(longest, seen ? now - seen : 0);
-        seen = now;
       }
-      if (longest < AWAY_MS) expect(count).toBeLessThanOrEqual(1);
+      expect(count).toBeLessThanOrEqual(1);
     }));
   });
 });

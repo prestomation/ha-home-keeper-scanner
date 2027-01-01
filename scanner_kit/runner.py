@@ -50,6 +50,7 @@ class Runner:
         self._work: set[asyncio.Task[Any]] = set()
         self._lock = asyncio.Lock()
         self._saved: q.Queue | None = None
+        self._timer: asyncio.TimerHandle | None = None
         self._closed = False
 
     async def start(self) -> None:
@@ -80,6 +81,7 @@ class Runner:
         An answer that is already there is saved before this ends.
         """
         self._closed = True
+        self._no_timer()
         # An answer that came just now gets its turn.
         await asyncio.sleep(0)
         for task in self._requests.values():
@@ -95,8 +97,28 @@ class Runner:
             request_id = self._new_id()
             self.queue, row = q.start(self.queue, request_id, self._now(), self._limit)
             if row is None:
+                self._wait()
                 return
             self._requests[request_id] = self._spawn(self._run(request_id, row))
+
+    def _wait(self) -> None:
+        """Wake up when the user had the time to remove an automatic picture."""
+        self._no_timer()
+        left = q.next_start(self.queue, self._now(), self._limit)
+        if left is not None:
+            loop = asyncio.get_running_loop()
+            self._timer = loop.call_later(left, lambda: self._spawn(self._wake()))
+
+    def _no_timer(self) -> None:
+        if self._timer:
+            self._timer.cancel()
+        self._timer = None
+
+    async def _wake(self) -> None:
+        try:
+            await self.put(self.queue)
+        except Exception as err:
+            self._not_saved(err)
 
     def _spawn[T](self, work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
         task = asyncio.ensure_future(work)

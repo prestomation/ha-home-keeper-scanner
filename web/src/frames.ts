@@ -65,10 +65,13 @@ export class FrameGate {
   private waiting: Array<{ text: string; at: number }> = [];
   private done: Array<{ text: string; at: number }> = [];
 
-  /** The text if it counts now, else null. `now` is in milliseconds. */
+  /**
+   * The text if it counts now, else null. `now` is in milliseconds. The item that counted
+   * last never counts 2 times in a row, however long it was away.
+   */
   push(text: string | null, now: number): string | null {
     if (!text || !normalizeText(text)) return null;
-    this.done = this.done.filter((d) => now - d.at < AWAY_MS);
+    this.done = this.done.filter((d, i) => i === this.done.length - 1 || now - d.at < AWAY_MS);
     const known = this.done.find((d) => sameText(text, d.text));
     if (known) {
       known.at = now;
@@ -86,6 +89,7 @@ export class FrameGate {
   /** The user took a picture of this text: do not give the same item again from a frame. */
   accept(text: string, now: number): void {
     this.waiting = this.waiting.filter((w) => !sameText(text, w.text));
+    this.done = this.done.filter((d) => !sameText(text, d.text));
     this.done.push({ text, at: now });
   }
 }

@@ -76,8 +76,8 @@ class Scans(RuleBasedStateMachine):
 
     # ── The user ──
 
-    @rule(target=rows, reader=readers, wait=waits)
-    def scan(self, reader: Reader, wait: float) -> str:
+    @rule(target=rows, reader=readers, wait=waits, automatic=st.booleans())
+    def scan(self, reader: Reader, wait: float, automatic: bool) -> str:
         self.now += wait
         row_id = self.new("r")
         row = q.Row(
@@ -88,6 +88,7 @@ class Scans(RuleBasedStateMachine):
             photos=(q.Photo(file=f"{row_id}.jpg", side="cover"),),
             texts={"cover": "HEAT"},
             reader=reader,
+            hold=self.now + q.HOLD_SECONDS if automatic else 0,
         )
         self.queue = q.add(self.queue, row)
         self.private = False
@@ -124,6 +125,22 @@ class Scans(RuleBasedStateMachine):
             return
         self.private = False
         self.permit(row_id)
+
+    @rule(row_id=rows, reader=readers)
+    def add_the_back(self, row_id: str, reader: Reader) -> None:
+        row = self.row(row_id)
+        if row is None:
+            return
+        photo = q.Photo(file="b.jpg", side="back")
+        try:
+            self.queue = q.add_photo(self.queue, row_id, photo, "", reader, self.now)
+        except q.QueueError:
+            assert row.request is not None or row.state in (q.READING, q.DONE)
+            return
+        assert self.queue.rows[0].photos.count(photo) <= 1
+        if row.state != q.WAITING and reader.is_ai:
+            self.private = False
+            self.permit(row_id)
 
     @rule(row_id=rows)
     def confirm(self, row_id: str) -> None:
@@ -222,13 +239,15 @@ class Scans(RuleBasedStateMachine):
     @rule()
     def send(self) -> None:
         request = self.new("q")
-        free = len(self.working()) < self.limit
+        left = q.next_start(self.queue, self.now, self.limit)
+        free = len(self.working()) < self.limit and left == 0
         self.queue, row = q.start(self.queue, request, self.now, self.limit)
         assert (row is not None) == free, "the next row goes when the AI is free"
         if row is None:
             return
         assert not self.private, "sent after the setting On this phone"
         assert row.reader.is_ai
+        assert row.hold <= self.now, "sent before the user could remove it"
         assert row.photos if row.reader.pictures else any(row.texts.values())
         self.sent[row.id] = self.sent.get(row.id, 0) + 1
         assert self.sent[row.id] <= self.permits.get(row.id, 0), "sent with no tap"
@@ -309,6 +328,7 @@ class Scans(RuleBasedStateMachine):
                 self.queue = q.answer(self.queue, request, {"title": "x"}, self.now)
             else:
                 request = self.new("q")
+                self.now += q.next_start(self.queue, self.now, self.limit) or 0
                 self.queue, row = q.start(self.queue, request, self.now, self.limit)
                 assert row is not None
                 self.asked[request] = row.id
