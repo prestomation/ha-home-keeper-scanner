@@ -35,6 +35,13 @@ MAX_BYTES = 10 * 1024 * 1024
 KEEP_SECONDS = 24 * 60 * 60
 
 
+def _there(path: Path) -> bool:
+    try:
+        return path.stat().st_size > 0
+    except FileNotFoundError:
+        return False
+
+
 class PhotoFiles:
     """The folder with the photos of 1 companion."""
 
@@ -49,20 +56,28 @@ class PhotoFiles:
         return self._folder / file if NAME.fullmatch(file) else None
 
     async def async_save(self, file: str, side: str, data: bytes) -> None:
-        """Store a photo. The same name again is the same photo, so it stays."""
+        """Store a photo. The same name again is the same photo, so it stays.
+
+        A stop of the computer can leave an empty file, and that one is written again.
+        """
         if (path := self.path(file)) is None or side not in SIZES:
             raise BadPhoto
 
         def save() -> None:
-            with suppress(FileNotFoundError):
+            if _there(path):
                 # A second try can come after a day, so the photo is new again.
-                os.utime(path)
-                return
+                with suppress(FileNotFoundError):
+                    os.utime(path)
+                    return
             photo = checked(data, side)
             path.parent.mkdir(parents=True, exist_ok=True)
             new = path.with_suffix(f".{secrets.token_hex(4)}.tmp")
             try:
-                new.write_bytes(photo)
+                with new.open("wb") as out:
+                    out.write(photo)
+                    out.flush()
+                    # Else the new name can be on the disk before the picture.
+                    os.fsync(out.fileno())
                 new.replace(path)
             finally:
                 new.unlink(missing_ok=True)
@@ -71,10 +86,10 @@ class PhotoFiles:
             await self._hass.async_add_executor_job(save)
 
     async def async_exists(self, file: str) -> bool:
-        """True if the photo is there."""
+        """True if the photo is there, and not empty."""
         path = self.path(file)
         return path is not None and await self._hass.async_add_executor_job(
-            path.is_file
+            _there, path
         )
 
     async def async_delete(self, files: Collection[str]) -> None:

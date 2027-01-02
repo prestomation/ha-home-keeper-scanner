@@ -6,6 +6,8 @@ state of a request. ``web/src/screen/types.ts`` has the same names.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any
 
 from . import queue as q
@@ -68,14 +70,16 @@ def _typed(row: q.Row) -> bool:
 def _titles(row: q.Row) -> dict[str, str]:
     """The title of a new item and the other ones that the phone found.
 
-    The id of a title names the reading too, so a tap on an old screen cannot take a
-    title of another reading.
+    The id of a title has a mark of the whole reading, so a tap on an old screen cannot
+    take a title of another reading. The place of a reading can change.
     """
     if row.reading is None or row.item_id is not None:
         return {}
     fields = row.reading.fields
     titles = [fields["title"], *(fields.get("titles") or [])]
-    return {f"{row.shown}:{i}": str(title) for i, title in enumerate(titles)}
+    text = json.dumps(dict(fields), sort_keys=True)
+    mark = hashlib.sha256(text.encode()).hexdigest()[:12]
+    return {f"{mark}:{i}": str(title) for i, title in enumerate(titles)}
 
 
 def chosen(row: q.Row, choice: str | None) -> str | None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import Any
 
 import pytest
 
@@ -41,6 +42,7 @@ def test_the_rows() -> None:
     queue, _ = q.start(queue, "r2", 3)
     got = view.rows(queue, FORM, 10)
     a, b, c, _d = got
+    [choice] = a["choices"]
     assert a == {
         "id": "a",
         "state": "ready",
@@ -57,7 +59,7 @@ def test_the_rows() -> None:
         "left": None,
         "hold": 0.0,
         "later": 0,
-        "choices": [{"id": "0:0", "title": "Salt", "sub": ""}],
+        "choices": [{"id": choice["id"], "title": "Salt", "sub": ""}],
     }
     assert (b["state"], b["request_id"], b["passed"]) == ("reading", "r2", 7)
     assert (b["fields"], b["certainty"], b["by"]) == ({}, 0, "")
@@ -91,7 +93,7 @@ def test_the_choices_of_a_phone_reading() -> None:
     def phone(**fields: object) -> q.Reading:
         return q.Reading(by=q.BY_PHONE, at=1, fields=fields)
 
-    def one(item: q.Row) -> dict[str, object]:
+    def one(item: q.Row) -> dict[str, Any]:
         queue = q.add(q.Queue(), item)
         return view.rows(queue, FORM, 1)[0]
 
@@ -100,26 +102,23 @@ def test_the_choices_of_a_phone_reading() -> None:
     item = row("a", reader=off, readings=both)
     got = one(item)
     assert got["fields"] == {"title": "Salt"}
-    assert got["choices"] == [
-        {"id": "0:0", "title": "Salt", "sub": ""},
-        {"id": "0:1", "title": "Angelina", "sub": ""},
-        {"id": "0:2", "title": "Pepper", "sub": ""},
-    ]
+    ids = [c["id"] for c in got["choices"]]
+    assert [c["title"] for c in got["choices"]] == ["Salt", "Angelina", "Pepper"]
     shown = q.find(q.add(q.Queue(), item), "a")
-    assert view.chosen(shown, "0:2") == "Pepper"
+    assert view.chosen(shown, ids[2]) == "Pepper"
     assert view.chosen(shown, None) is None
     # A choice of an old screen, after another reading came.
     newer = replace(shown, readings=(*both, phone(title="Haet")), shown=1)
-    for item, choice in ((shown, "0:3"), (shown, ""), (newer, "0:0")):
+    for item, choice in ((shown, ids[0] + "9"), (shown, ""), (newer, ids[0])):
         with pytest.raises(q.QueueError) as err:
             view.chosen(item, choice)
         assert err.value.key == "scan_changed"
-    assert view.chosen(newer, "1:0") == "Haet"
-    # A row with 1 title still has its id. An item of the library has no choices.
-    (only,) = one(row("b", reader=off, readings=(phone(title="Salt", titles=[]),)))[
+    # The place of a reading can change, so the id has a mark of all its fields.
+    [same] = one(row("b", reader=off, readings=(phone(title="Salt", year=1),)))[
         "choices"
     ]
-    assert only == {"id": "0:0", "title": "Salt", "sub": ""}
+    assert same["title"] == "Salt"
+    assert same["id"] not in ids
     assert one(row("c", reader=off, readings=both, item_id="i"))["choices"] == []
     assert one(row("d", reader=off))["choices"] == []
 

@@ -52,6 +52,34 @@ async def test_a_sweep_during_an_upload(files: f.PhotoFiles) -> None:
     assert not await files.async_exists(ONE)
 
 
+async def test_an_empty_file_is_written_again(files: f.PhotoFiles) -> None:
+    """The computer stopped before the picture was on the disk."""
+    await files.async_save(ONE, "cover", jpeg())
+    path = files.path(ONE)
+    assert path is not None
+    path.write_bytes(b"")
+    assert not await files.async_exists(ONE)
+    await files.async_save(ONE, "cover", jpeg())
+    assert opened(path.read_bytes()).size == (600, 900)
+
+
+async def test_the_picture_is_on_the_disk_before_its_name(files: f.PhotoFiles) -> None:
+    done: list[str] = []
+    sync, replace = os.fsync, Path.replace
+
+    def synced(number: int) -> None:
+        done.append(f"sync {os.fstat(number).st_size > 0}")
+        sync(number)
+
+    def named(path: Path, target: Path) -> Path:
+        done.append("name")
+        return replace(path, target)
+
+    with patch.object(os, "fsync", synced), patch.object(Path, "replace", named):
+        await files.async_save(ONE, "cover", jpeg())
+    assert done == ["sync True", "name"]
+
+
 async def test_a_full_disk_leaves_no_file(files: f.PhotoFiles, tmp_path: Path) -> None:
     with patch.object(Path, "replace", side_effect=OSError), pytest.raises(OSError):
         await files.async_save(ONE, "cover", jpeg())

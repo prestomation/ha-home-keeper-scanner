@@ -35,7 +35,10 @@ def phone(title: str = "Phone") -> q.Reading:
 
 
 def filled(*rows: q.Row) -> q.Queue:
-    queue = q.Queue()
+    return filled_on(q.Queue(), *rows)
+
+
+def filled_on(queue: q.Queue, *rows: q.Row) -> q.Queue:
     for item in rows:
         queue = q.add(queue, item)
     return queue
@@ -46,6 +49,10 @@ def sent(*rows: q.Row, now: float = 10) -> q.Queue:
     queue, started = q.start(filled(*rows), "r1", now)
     assert started is not None
     return queue
+
+
+def add_photo(*args: Any) -> q.Queue:
+    return q.add_photo(*args)[0]
 
 
 def refused(key: str) -> Any:
@@ -103,7 +110,7 @@ def test_an_answer_that_nobody_asked_for_has_no_effect() -> None:
     assert q.answer(queue, "r9", {"title": "x"}, 20) == queue
     assert q.fail(queue, "r9", "ai_failed", 20) == queue
     gone, _ = q.remove(queue, "a")
-    assert q.answer(gone, "r1", {"title": "x"}, 20) == q.Queue()
+    assert q.answer(gone, "r1", {"title": "x"}, 20) == q.Queue(ended=("a",))
 
 
 def test_the_user_reads_on_the_phone_while_the_ai_works() -> None:
@@ -215,21 +222,62 @@ def test_confirm() -> None:
 
 def test_remove_gives_the_photos_of_a_row_with_no_item() -> None:
     queue = filled(row("a"), row("b", item_id="i1"))
-    assert q.remove(queue, "a") == (filled(row("b", item_id="i1")), ("a.jpg",))
-    assert q.remove(queue, "b") == (filled(row("a")), ())
+    left, files = q.remove(queue, "a")
+    assert (left.rows, left.ended, files) == (queue.rows[1:], ("a",), ("a.jpg",))
+    left, files = q.remove(queue, "b")
+    assert (left.rows, left.ended, files) == (queue.rows[:1], ("b",), ())
     with refused("scan_gone"):
         q.remove(queue, "c")
 
 
+def test_a_photo_that_another_row_names_stays() -> None:
+    same = (q.Photo(file="x.jpg", side="cover"),)
+    old = -q.KEEP_DAYS * DAY - 1
+    ready = {"photos": same, "readings": (phone(),), "reader": ON_PHONE}
+    queue = filled(row("a", **ready), row("b", **ready), row("c", item_id="i", **ready))
+    assert q.used_files(queue) == {"x.jpg"}
+    assert q.remove(queue, "a")[1] == ()
+    alone = filled(row("a", changed=old, **ready), row("b", changed=old, **ready))
+    assert q.expire(alone, 0)[1] == ("x.jpg",)
+    both = filled(row("a", changed=old, **ready), row("b", **ready))
+    assert q.expire(both, 0)[1] == ()
+
+
+def test_a_new_photo_of_a_side_replaces_the_old_one() -> None:
+    new = q.Photo(file="new.jpg", side="cover")
+    for more, files in (({}, ("a.jpg",)), ({"item_id": "i"}, ())):
+        for queue in (filled(row(**more)), sent(row(**more))):
+            got = q.add_photo(queue, "a", new, "", PICTURES, 20, "u")
+            assert (q.used_files(got[0]), got[1]) == ({"new.jpg"}, files)
+    queue = filled(row(), row("b", photos=(q.Photo(file="a.jpg", side="spine"),)))
+    assert q.add_photo(queue, "a", new, "", PICTURES, 20, "u")[1] == ()
+
+
+def test_a_late_copy_of_a_scan_that_is_gone_makes_no_row() -> None:
+    removed = q.remove(filled(row()), "a")[0]
+    for gone in (removed, q.confirm(filled(row()), "a", "i", 1)):
+        again = {"text": "", "fields": None, "auto": True, "now": 2}
+        assert q.scan(gone, row(), title="", **again) == gone
+        assert q.scan(load(dump(gone)), row(photos=()), title="Heat", **again) == gone
+
+
+def test_the_queue_remembers_only_the_newest_rows_that_are_gone() -> None:
+    queue = q.Queue(ended=tuple(str(n) for n in range(q.MAX_ENDED)))
+    queue = q.remove(filled_on(queue, row("a"), row("b")), "b")[0]
+    assert len(queue.ended) == q.MAX_ENDED
+    assert (queue.ended[0], queue.ended[-1]) == ("1", "b")
+    assert q.problems(replace(queue, ended=("a",))) == ["a row that is gone is there"]
+
+
 def test_a_photo_for_a_row_that_waits_has_its_own_reader() -> None:
     queue = filled(row(readings=(phone(),)))
-    got = q.find(q.add_photo(queue, "a", BACK, "back", ON_PHONE, 2, "u"), "a")
+    got = q.find(add_photo(queue, "a", BACK, "back", ON_PHONE, 2, "u"), "a")
     assert (got.state, got.note, len(got.photos)) == (q.READY, "", 2)
     other = replace(PICTURES, entity_id="ai_task.other")
-    got = q.find(q.add_photo(queue, "a", BACK, "back", other, 2, "u"), "a")
+    got = q.find(add_photo(queue, "a", BACK, "back", other, 2, "u"), "a")
     assert (got.state, got.reader) == (q.WAITING, other)
     bare = filled(row(texts={}))
-    got = q.find(q.add_photo(bare, "a", BACK, "", TEXT, 2, "u"), "a")
+    got = q.find(add_photo(bare, "a", BACK, "", TEXT, 2, "u"), "a")
     assert (got.state, got.note) == (q.FAILED, "scan_no_title")
 
 
@@ -599,27 +647,27 @@ BACK = q.Photo(file="back.jpg", side="back")
 
 
 def test_the_back_goes_with_a_row_that_waits() -> None:
-    queue = q.add_photo(filled(row(hold=3)), "a", BACK, "text", TEXT, 1, "u")
+    queue = add_photo(filled(row(hold=3)), "a", BACK, "text", TEXT, 1, "u")
     got = q.find(queue, "a")
     assert [p.side for p in got.photos] == ["cover", "back"]
     assert got.texts == {"cover": "HEAT", "back": "text"}
     assert (got.state, got.reader, got.changed) == (q.WAITING, TEXT, 1)
     again = q.Photo(file="new.jpg", side="back")
-    queue = q.add_photo(queue, "a", again, "", TEXT, 2, "u")
+    queue = add_photo(queue, "a", again, "", TEXT, 2, "u")
     assert q.find(queue, "a").photos[1:] == (again,)
     assert q.find(queue, "a").texts["back"] == "text"
 
 
 def test_the_back_sends_a_row_with_a_result_again() -> None:
     queue = q.answer(sent(row()), "r1", {"title": "Heat"}, 20)
-    got = q.find(q.add_photo(queue, "a", BACK, "", PICTURES, 21, "u"), "a")
+    got = q.find(add_photo(queue, "a", BACK, "", PICTURES, 21, "u"), "a")
     assert (got.state, len(got.photos)) == (q.WAITING, 2)
-    alone = q.find(q.add_photo(queue, "a", BACK, "", ON_PHONE, 21, "u"), "a")
+    alone = q.find(add_photo(queue, "a", BACK, "", ON_PHONE, 21, "u"), "a")
     assert (alone.state, len(alone.photos)) == (q.READY, 2)
 
 
 def test_the_back_stays_with_an_open_request_and_asks_nothing() -> None:
-    queue = q.add_photo(sent(row()), "a", BACK, "", PICTURES, 21, "u")
+    queue = add_photo(sent(row()), "a", BACK, "", PICTURES, 21, "u")
     got = q.find(queue, "a")
     assert (got.state, got.photos[-1]) == (q.READING, BACK)
     queue = q.answer(queue, "r1", {"title": "Heat"}, 22)
@@ -632,23 +680,23 @@ def test_the_back_stays_with_an_open_request_and_asks_nothing() -> None:
 
 def test_an_ai_that_gets_text_misses_no_photo() -> None:
     queue, _ = q.start(filled(row(reader=TEXT)), "r1", 10)
-    queue = q.add_photo(queue, "a", BACK, "", TEXT, 11, "u")
+    queue = add_photo(queue, "a", BACK, "", TEXT, 11, "u")
     queue = q.answer(queue, "r1", {"title": "Heat"}, 12)
     assert q.find(queue, "a").note == ""
 
 
 def test_the_same_photo_counts_1_time() -> None:
     queue = q.answer(sent(row()), "r1", {"title": "Heat"}, 20)
-    once = q.add_photo(queue, "a", BACK, "", PICTURES, 21, "u")
+    once = add_photo(queue, "a", BACK, "", PICTURES, 21, "u")
     queue, _ = q.start(once, "r2", 22)
     queue = q.answer(queue, "r2", {"title": "Heat"}, 23)
-    assert q.add_photo(queue, "a", BACK, "", PICTURES, 24, "u") == queue
+    assert add_photo(queue, "a", BACK, "", PICTURES, 24, "u") == queue
 
 
 def test_the_back_of_a_row_that_is_done() -> None:
     queue = q.confirm(sent(row()), "a", "item", 20)
     with refused("scan_gone"):
-        q.add_photo(queue, "a", BACK, "", PICTURES, 21, "u")
+        add_photo(queue, "a", BACK, "", PICTURES, 21, "u")
 
 
 def test_a_row_waits_while_the_user_takes_the_back() -> None:
@@ -656,7 +704,7 @@ def test_a_row_waits_while_the_user_takes_the_back() -> None:
     assert q.next_start(queue, 4) == q.BACK_SECONDS
     assert q.next_start(queue, 4 + q.BACK_SECONDS) == 0
     assert q.next_start(q.wait_for_back(queue, "a", False, 6), 6) == q.HOLD_SECONDS
-    assert q.next_start(q.add_photo(queue, "a", BACK, "", PICTURES, 6, "u"), 6) == 0
+    assert q.next_start(add_photo(queue, "a", BACK, "", PICTURES, 6, "u"), 6) == 0
     ready = q.answer(sent(row()), "r1", {"title": "Heat"}, 20)
     assert q.wait_for_back(ready, "a", True, 21) == ready
 
@@ -731,7 +779,7 @@ def test_a_typed_title_takes_the_note_away() -> None:
 
 def test_a_photo_with_no_text_stays_if_the_ai_takes_only_text() -> None:
     start = row(reader=ON_PHONE, texts={}, readings=(phone(),))
-    queue = q.add_photo(filled(start), "a", BACK, "", TEXT, 1, "u")
+    queue = add_photo(filled(start), "a", BACK, "", TEXT, 1, "u")
     got = q.find(queue, "a")
     assert (got.state, got.photos[-1]) == (q.READY, BACK)
 
@@ -739,7 +787,7 @@ def test_a_photo_with_no_text_stays_if_the_ai_takes_only_text() -> None:
 def test_a_photo_uses_the_permission_of_the_user_who_took_it() -> None:
     ready = q.answer(sent(row()), "r1", {"title": "Heat"}, 20)
     for queue in (filled(row()), ready):
-        queue = q.add_photo(queue, "a", BACK, "", PICTURES, 21, "other")
+        queue = add_photo(queue, "a", BACK, "", PICTURES, 21, "other")
         got = q.find(queue, "a")
         assert (got.state, got.user_id) == (q.WAITING, "other")
 

@@ -41,6 +41,8 @@ HOLD_SECONDS = 5
 #: While the user takes a photo of the back, the row waits this many seconds at most.
 BACK_SECONDS = 60
 _TIMES = 9
+#: The queue remembers this number of rows that are gone.
+MAX_ENDED = 200
 
 
 class QueueError(ValueError):
@@ -121,6 +123,8 @@ class Queue:
     times: Mapping[str, tuple[float, ...]] = field(default_factory=dict)
     open: tuple[Request, ...] = ()
     """Requests that the AI still works on, for rows that are gone."""
+    ended: tuple[str, ...] = ()
+    """The newest rows that are gone. A late copy of a scan must not make 1 again."""
 
 
 def find(queue: Queue, row_id: str) -> Row:
@@ -141,7 +145,24 @@ def _drop(queue: Queue, ids: Iterable[str]) -> Queue:
     gone = set(ids)
     left = tuple(r for r in queue.rows if r.id not in gone)
     still = tuple(r.request for r in queue.rows if r.id in gone and r.request)
-    return replace(queue, rows=left, open=(*queue.open, *still))
+    ended = (*queue.ended, *(r.id for r in queue.rows if r.id in gone))[-MAX_ENDED:]
+    return replace(queue, rows=left, open=(*queue.open, *still), ended=ended)
+
+
+def used_files(queue: Queue) -> set[str]:
+    """The photos that a row names. The items of the library have their own."""
+    return {photo.file for row in queue.rows for photo in row.photos}
+
+
+def _unused(queue: Queue, row: Row, files: Iterable[str]) -> tuple[str, ...]:
+    """The files to delete, after ``row`` lost them. Another row can have them too.
+
+    The photos of an item in the library belong to that item, so they stay.
+    """
+    if row.item_id is not None:
+        return ()
+    used = used_files(queue)
+    return tuple(file for file in files if file not in used)
 
 
 def _requests(queue: Queue) -> tuple[Request, ...]:
@@ -204,9 +225,10 @@ def scan(
 
     ``row`` has the id, the photo, the target and the reader. ``text`` is the text that
     the phone read, and ``fields`` is its reading, from ``extract.from_phone``. The
-    browser can send the same scan again, so the same id changes nothing.
+    browser can send the same scan again, so the same id changes nothing. That is also
+    true after the user removed or confirmed it.
     """
-    if any(old.id == row.id for old in queue.rows):
+    if row.id in queue.ended or any(old.id == row.id for old in queue.rows):
         return queue
     if text and row.photos:
         row = replace(row, texts={row.photos[0].side: text})
@@ -234,8 +256,10 @@ def add_photo(
     reader: Reader,
     now: float,
     user_id: str,
-) -> Queue:
+) -> tuple[Queue, tuple[str, ...]]:
     """The user took 1 more photo of the item, such as the back.
+
+    It replaces a photo of the same side. Return the files to delete too.
 
     A row that waits goes to ``reader`` now with all its photos, and to no AI if that is
     the phone. A row that has a result goes to the AI again, because the user asked for
@@ -249,7 +273,8 @@ def add_photo(
     if row.state == DONE:
         raise QueueError("scan_gone")
     if photo in row.photos:
-        return queue
+        return queue, ()
+    old = [p.file for p in row.photos if p.side == photo.side]
     photos = (*(p for p in row.photos if p.side != photo.side), photo)
     texts = {**row.texts, photo.side: text} if text else row.texts
     request = row.request
@@ -266,11 +291,11 @@ def add_photo(
     )
     send = reader.is_ai and _can_send(row, reader)
     if row.state == WAITING:
-        return _put(queue, replace(row, reader=reader) if send else _settle(row, ""))
+        row = replace(row, reader=reader) if send else _settle(row, "")
     queue = _put(queue, row)
-    if row.request is not None or not send:
-        return queue
-    return send_again(queue, row_id, reader, now, user_id)
+    if row.state != WAITING and row.request is None and send:
+        queue = send_again(queue, row_id, reader, now, user_id)
+    return queue, _unused(queue, row, old)
 
 
 def wait_for_back(queue: Queue, row_id: str, on: bool, now: float) -> Queue:
@@ -441,13 +466,10 @@ def confirmed(
 
 
 def remove(queue: Queue, row_id: str) -> tuple[Queue, tuple[str, ...]]:
-    """The user deleted the row. Return the files of the photos to delete.
-
-    The photos of an item in the library belong to that item, so they stay.
-    """
+    """The user deleted the row. Return the files of the photos to delete."""
     row = find(queue, row_id)
-    files = tuple(p.file for p in row.photos) if row.item_id is None else ()
-    return _drop(queue, [row_id]), files
+    queue = _drop(queue, [row_id])
+    return queue, _unused(queue, row, [p.file for p in row.photos])
 
 
 def item_deleted(queue: Queue, item_id: str) -> Queue:
@@ -660,6 +682,8 @@ def problems(queue: Queue, limit: int = 1) -> list[str]:
     items = [r.item_id for r in queue.rows if r.item_id is not None]
     if len(set(items)) != len(items):
         out.append("2 rows for 1 item")
+    if set(ids) & set(queue.ended):
+        out.append("a row that is gone is there")
     for row in queue.rows:
         rules = {
             "the state is known": row.state in STATES,

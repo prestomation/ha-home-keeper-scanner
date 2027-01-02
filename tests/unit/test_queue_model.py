@@ -7,6 +7,7 @@ answered and what was added. After each step it compares the queue with these bo
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 from hypothesis import settings
@@ -21,12 +22,15 @@ from hypothesis.stateful import (
 )
 
 from scanner_kit import queue as q
+from scanner_kit import view
+from scanner_kit.extract import Form
 from scanner_kit.readers import ON_PHONE, Reader
 from scanner_kit.store import dump, load
 
 PICTURES = Reader("ai_task.big", "Big model", True)
 TEXT = Reader("ai_task.small", "Small model", False)
 HOUR = 3600.0
+FORM = Form(kinds=(), formats=())
 readers = st.sampled_from([PICTURES, TEXT, ON_PHONE])
 waits = st.sampled_from([1.0, 60.0, 5 * HOUR, 20 * 24 * HOUR])
 
@@ -53,6 +57,13 @@ class Scans(RuleBasedStateMachine):
         self.private = False
         self.typed: set[str] = set()
         """The rows that must show the title that the user typed."""
+        self.scans: dict[str, tuple[q.Row, dict[str, Any]]] = {}
+        """What the browser sent for each scan, to send it again."""
+        self.free_at: dict[str, float] = {}
+        """The time before which a row must not go out."""
+        self.seen: dict[tuple[str, str], str] = {}
+        """The title of each choice that was on a screen, by row and id."""
+        self.disk: set[str] = set()
 
     def new(self, prefix: str) -> str:
         self.count += 1
@@ -79,31 +90,88 @@ class Scans(RuleBasedStateMachine):
 
     # ── The user ──
 
-    @rule(target=rows, reader=readers, wait=waits, automatic=st.booleans())
-    def scan(self, reader: Reader, wait: float, automatic: bool) -> str:
+    def delete_files(self, before: q.Queue, files: tuple[str, ...]) -> None:
+        """The companion deletes these files, which must be all that nobody needs."""
+        gone = q.used_files(before) - q.used_files(self.queue)
+        assert set(files) == gone
+        assert len(files) == len(set(files))
+        self.disk -= gone
+
+    @rule(
+        target=rows,
+        reader=readers,
+        wait=waits,
+        automatic=st.booleans(),
+        text=st.sampled_from(["", "HEAT"]),
+        found=st.sampled_from([None, ("Heat",), ("Heat", "Haet")]),
+        typed=st.sampled_from(["", "", "Typed"]),
+        photo=st.booleans(),
+    )
+    def scan(
+        self,
+        reader: Reader,
+        wait: float,
+        automatic: bool,
+        text: str,
+        found: tuple[str, ...] | None,
+        typed: str,
+        photo: bool,
+    ) -> str:
+        """A photo, or only a title that the user typed."""
         self.now += wait
         row_id = self.new("r")
+        photos = (q.Photo(file=f"{row_id}.jpg", side="cover"),)
+        if typed and not photo:
+            photos = ()
         row = q.Row(
             id=row_id,
             user_id="u",
             created=self.now,
             changed=self.now,
-            photos=(q.Photo(file=f"{row_id}.jpg", side="cover"),),
-            texts={"cover": "HEAT"},
+            photos=photos,
             reader=reader,
-            hold=self.now + q.HOLD_SECONDS if automatic else 0,
         )
-        self.queue = q.add(self.queue, row)
-        self.private = False
+        fields = found and {
+            "title": found[0],
+            "titles": [*found[1:]],
+            "certainty": 0.5,
+        }
+        sent = {"text": text, "fields": fields, "title": typed, "auto": automatic}
+        self.scans[row_id] = (row, sent)
+        self.disk |= {p.file for p in photos}
+        self.queue = q.scan(self.queue, row, now=self.now, **sent)
+        made = self.row(row_id)
+        assert made is not None
+        can = photos and (reader.pictures or (reader.is_ai and text))
+        if typed:
+            assert made.reading is not None
+            assert (made.state, made.reading.fields["title"]) == (q.READY, typed)
+            self.typed.add(row_id)
+        elif can:
+            assert made.state == q.WAITING
+            self.private = False
+            if automatic:
+                self.free_at[row_id] = self.now + 5
+            assert made.hold == self.free_at.get(row_id, 0)
+        else:
+            assert made.state == (q.READY if found else q.FAILED)
         self.permit(row_id)
         return row_id
 
+    @rule(row_id=rows, automatic=st.booleans())
+    def scan_again(self, row_id: str, automatic: bool) -> None:
+        """A late copy changes nothing, also after the row is gone."""
+        if row_id in self.scans:
+            row, sent = self.scans[row_id]
+            late = q.scan(self.queue, row, now=self.now, **(sent | {"auto": automatic}))
+            assert late == self.queue
+
     @rule(row_id=rows, title=st.sampled_from(["Heat", None]))
     def phone(self, row_id: str, title: str | None) -> None:
-        fields = {"title": title, "certainty": 0.5} if title else None
+        fields = title and {"title": title, "titles": ["Haet"], "certainty": 0.5}
         try:
             self.queue = q.read_on_phone(
-                self.queue, row_id, {"cover": "x"}, fields, self.now
+                self.queue, row_id, {"cover": "x"}, fields or None, self.now
             )
         except q.QueueError:
             row = self.row(row_id)
@@ -111,6 +179,7 @@ class Scans(RuleBasedStateMachine):
 
     @rule(row_id=rows)
     def type_title(self, row_id: str) -> None:
+        before = self.row(row_id)
         try:
             self.queue = q.type_title(self.queue, row_id, "Typed", self.now)
         except q.QueueError:
@@ -122,6 +191,14 @@ class Scans(RuleBasedStateMachine):
         assert row.reading is not None
         assert (row.state, row.reading.fields["title"]) == (q.READY, "Typed")
         self.typed.add(row_id)
+        assert before is not None
+        # The typed reading is just after the one that the user saw.
+        assert row.shown == before.shown + 1 or before.reading is None
+        others = (*row.readings[: row.shown], *row.readings[row.shown + 1 :])
+        assert others == before.readings
+        if before.reading is not None:
+            later = len(row.readings) - row.shown
+            assert later == len(before.readings) - before.shown
 
     @rule(row_id=rows, pick=st.integers(0, 3))
     def look(self, row_id: str, pick: int) -> None:
@@ -145,28 +222,41 @@ class Scans(RuleBasedStateMachine):
         self.private = False
         self.permit(row_id)
 
-    @rule(row_id=rows, reader=readers)
-    def add_the_back(self, row_id: str, reader: Reader) -> None:
+    @rule(row_id=rows, reader=readers, file=st.sampled_from(["b.jpg", "c.jpg"]))
+    def add_the_back(self, row_id: str, reader: Reader, file: str) -> None:
         row = self.row(row_id)
         if row is None:
             return
-        photo = q.Photo(file="b.jpg", side="back")
+        # 2 rows can have the same file, so it goes away only with the last one.
+        photo, before = q.Photo(file=file, side="back"), self.queue
         try:
-            self.queue = q.add_photo(
+            self.queue, files = q.add_photo(
                 self.queue, row_id, photo, "", reader, self.now, "u"
             )
         except q.QueueError:
             assert row.state == q.DONE
             return
         new = photo not in row.photos
+        self.disk.add(file)
+        if row.item_id is None:
+            self.delete_files(before, files)
+        else:
+            assert files == ()
+        if new:
+            self.free_at.pop(row_id, None)
+            after = self.row(row_id)
+            assert after is not None
+            assert after.hold == 0, "the row waits for a back that is there"
         if new and row.request is None and row.state != q.WAITING and reader.is_ai:
             self.private = False
             self.permit(row_id)
 
     @rule(row_id=rows, on=st.booleans())
     def take_the_back(self, row_id: str, on: bool) -> None:
-        if self.row(row_id) is not None:
+        if (row := self.row(row_id)) is not None:
             self.queue = q.wait_for_back(self.queue, row_id, on, self.now)
+            if row.state == q.WAITING:
+                self.free_at[row_id] = self.now + (60 if on else 5)
 
     @rule(row_id=rows)
     def confirm(self, row_id: str) -> None:
@@ -184,6 +274,32 @@ class Scans(RuleBasedStateMachine):
         if row.item_id is None:
             self.added.append(row_id)
             self.items[item] = row_id
+        self.forget(row_id)
+
+    @rule(row_id=rows, word=st.sampled_from(["", "answer", "error"]))
+    def confirm_during_an_answer(self, row_id: str, word: str) -> None:
+        """The AI can end its request while the companion saves the item."""
+        row = self.row(row_id)
+        if row is None or row.state == q.DONE:
+            return
+        item, readings = row.item_id or self.new("i"), len(row.readings)
+        request = row.request.id if row.request else None
+        if word and request in self.asked:
+            self.end_request(request, good=word == "answer")
+        came = bool(word == "answer" and request)
+        self.queue = q.confirmed(self.queue, row_id, item, self.now, readings)
+        if row.item_id is None:
+            self.added.append(row_id)
+            self.items[item] = row_id
+        after = self.row(row_id)
+        if came:
+            assert after is not None
+            assert (after.state, after.item_id) == (q.READY, item)
+            assert after.shown == len(after.readings) - 1 == readings
+            self.typed.discard(row_id)
+            return
+        assert (after is not None) == (request is not None and not word)
+        assert after is None or after.state == q.DONE
         self.forget(row_id)
 
     @precondition(lambda self: any(r.item_id for r in self.queue.rows))
@@ -205,8 +321,12 @@ class Scans(RuleBasedStateMachine):
         row = self.row(row_id)
         if row is None:
             return
+        before = self.queue
         self.queue, files = q.remove(self.queue, row_id)
-        assert files == (() if row.item_id else tuple(p.file for p in row.photos))
+        if row.item_id is None:
+            self.delete_files(before, files)
+        else:
+            assert files == ()
         self.forget(row_id)
 
     @precondition(lambda self: self.items)
@@ -215,6 +335,7 @@ class Scans(RuleBasedStateMachine):
         items = sorted(self.items)
         item = items[pick % len(items)]
         file = self.new("photo")
+        self.disk.add(file)
         row = q.Row(
             id=self.new("r"),
             user_id="u",
@@ -273,7 +394,7 @@ class Scans(RuleBasedStateMachine):
             return
         assert not self.private, "sent after the setting On this phone"
         assert row.reader.is_ai
-        assert row.hold <= self.now, "sent before the user could remove it"
+        assert self.free_at.get(row.id, 0) <= self.now, "the user could not remove it"
         assert row.photos if row.reader.pictures else any(row.texts.values())
         self.sent[row.id] = self.sent.get(row.id, 0) + 1
         assert self.sent[row.id] <= self.permits.get(row.id, 0), "sent with no tap"
@@ -284,7 +405,9 @@ class Scans(RuleBasedStateMachine):
     def ai(self, pick: int, wait: float, good: bool) -> None:
         """Any open request can end, in any order, also one from before a restart."""
         self.now += wait
-        request = sorted(self.asked)[pick % len(self.asked)]
+        self.end_request(sorted(self.asked)[pick % len(self.asked)], good)
+
+    def end_request(self, request: str, good: bool) -> None:
         row_id = self.asked.pop(request)
         before = self.row(row_id)
         if not good:
@@ -322,8 +445,16 @@ class Scans(RuleBasedStateMachine):
             assert row.state in (q.READY, q.FAILED)
             assert row.request is None
             assert self.now - row.changed > q.KEEP_DAYS * 24 * HOUR
-            assert row.item_id is not None or row.photos[0].file in files
             self.forget(row.id)
+        gone = [r for r in before.rows if r.id not in kept and r.item_id is None]
+        lost = {p.file for r in gone for p in r.photos} - q.used_files(self.queue)
+        assert set(files) == lost
+        assert len(files) == len(lost)
+        self.disk -= lost
+
+    @rule(seconds=st.sampled_from([0.5, 4.0, 5.0, 61.0]))
+    def time_goes_on(self, seconds: float) -> None:
+        self.now += seconds
 
     # ── The rules ──
 
@@ -354,7 +485,30 @@ class Scans(RuleBasedStateMachine):
     def a_typed_title_stays(self) -> None:
         for row in getattr(self, "queue", q.Queue()).rows:
             if row.id in self.typed and row.reading is not None:
-                assert row.reading.fields["title"] == "Typed"
+                fields = row.reading.fields
+                assert (fields["title"], fields["certainty"]) == ("Typed", 1)
+                assert fields["typed"] == ["title"]
+                assert "titles" not in fields
+
+    @invariant()
+    def an_old_choice_is_never_another_title(self) -> None:
+        """The user can tap on a screen that is some changes behind."""
+        seen = getattr(self, "seen", {})
+        rows = {r.id: r for r in getattr(self, "queue", q.Queue()).rows}
+        for row in rows.values():
+            for c in view.row(FORM, row, self.now, None)["choices"]:
+                assert seen.setdefault((row.id, c["id"]), c["title"]) == c["title"]
+        for (row_id, choice), title in seen.items():
+            if row_id in rows:
+                try:
+                    assert view.chosen(rows[row_id], choice) == title
+                except q.QueueError as err:
+                    assert err.key == "scan_changed"
+
+    @invariant()
+    def each_photo_is_there(self) -> None:
+        if hasattr(self, "disk"):
+            assert q.used_files(self.queue) <= self.disk
 
     @invariant()
     def the_ai_has_no_more_than_the_limit(self) -> None:
@@ -389,6 +543,6 @@ class Scans(RuleBasedStateMachine):
 
 
 Scans.TestCase.settings = settings(
-    max_examples=400, stateful_step_count=40, deadline=None
+    max_examples=600, stateful_step_count=40, deadline=None
 )
 TestScans = Scans.TestCase

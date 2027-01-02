@@ -68,6 +68,11 @@ def test_a_typed_title_has_the_same_limit() -> None:
     assert int(limit) == extract.MAX_TITLE
 
 
+def test_a_reading_of_the_phone_is_not_marked_as_unsure() -> None:
+    (sure,) = re.findall(r"const SURE = ([\d.]+);", (SCREEN / "rules.ts").read_text())
+    assert float(sure) == extract.PHONE_CERTAINTY
+
+
 def test_the_test_page_waits_as_long_as_the_queue() -> None:
     page = (ROOT / "web/demo/companion.ts").read_text()
     found = dict(re.findall(r"const (HOLD|BACK)_SECONDS = (\d+);", page))
