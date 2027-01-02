@@ -22,6 +22,7 @@ const LANGUAGES: Record<string, () => Promise<Table>> = {
   'pt-BR': () => load(import('./lang/pt-BR.json')),
   ru: () => load(import('./lang/ru.json')),
   sv: () => load(import('./lang/sv.json')),
+  uk: () => load(import('./lang/uk.json')),
   'zh-Hans': () => load(import('./lang/zh-Hans.json')),
 };
 

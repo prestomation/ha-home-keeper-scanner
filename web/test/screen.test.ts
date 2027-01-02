@@ -779,3 +779,23 @@ it('the summary ends the back', async () => {
   await tap('summary');
   expect(sent).toEqual([true, false].map((on) => ({ do: 'wait_for_back', id: 'a', on })));
 });
+
+describe('a scan that the user left', () => {
+  it('turns the camera off and takes nothing, and goes on after open', async () => {
+    fail = new Error('no network');
+    await open(state());
+    await tap('take');
+    expect(screen.unsaved).toBe(1);
+    const [track] = (await gum.mock.results[0].value).getTracks();
+    const reads = reader.read.mock.calls.length;
+    screen.park();
+    expect(track.stop).toHaveBeenCalled();
+    await settle(5000);
+    expect([reader.read.mock.calls.length, screen.unsaved, gum.mock.calls.length]).toEqual([reads, 1, 1]);
+    document.body.append(screen.element);
+    await screen.open();
+    await settle(3000);
+    expect([screen.unsaved, gum.mock.calls.length]).toEqual([1, 2]);
+    expect(reader.read.mock.calls.length).toBeGreaterThan(reads);
+  });
+});

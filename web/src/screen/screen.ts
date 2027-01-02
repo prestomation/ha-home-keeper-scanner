@@ -89,8 +89,10 @@ export class ScanScreen {
     this.element.addEventListener('submit', (event) => this.submit(event));
   }
 
-  /** Open the camera and load the text reader. */
+  /** Open the camera and load the text reader. Do it again after `park`. */
   async open(): Promise<void> {
+    clearInterval(this.clock);
+    this.pause(false);
     this.clock = setInterval(() => this.tick(), 1000);
     this.render();
     await Promise.all([this.openCamera(), this.loadReader()]);
@@ -114,6 +116,14 @@ export class ScanScreen {
   /** The companion shows something in front of the scan, so the camera takes nothing. */
   pause(on: boolean): void {
     void this.go({ on: 'pause', held: on });
+  }
+
+  /** The user left the page with scans that are not saved. They stay, and the camera goes off. */
+  park(): void {
+    this.pause(true);
+    clearInterval(this.clock);
+    this.camera.stop();
+    this.cameraResult = 'stopped';
   }
 
   close(): void {
