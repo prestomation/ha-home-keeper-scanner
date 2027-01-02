@@ -20,6 +20,7 @@
     "web/src/screen/html.ts",
     "web/src/screen/list.ts",
     "web/src/screen/rows.ts",
+    "web/src/screen/rules.ts",
     "web/src/screen/screen.ts",
     "web/src/screen/settings.ts",
     "web/src/screen/summary.ts",

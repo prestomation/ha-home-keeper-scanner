@@ -1,7 +1,8 @@
 // A small companion in the page, for a test with a real phone. It keeps all in memory. Its
 // AI is not an AI: it waits and then gives the text that the phone read.
 //
-// The real rules are in `scanner_kit/queue.py`. This file has only what the test needs.
+// The real rules are in `scanner_kit/queue.py`. This file has only what the test needs, and a unit
+// test compares the seconds. A title stays as the phone read it, so the tester sees the reading.
 
 import type { ScanCommand, ScanReader, ScanRow, ScanState } from '../src/screen';
 
@@ -28,9 +29,6 @@ interface Item {
   later: string;
   request: number;
 }
-
-export const nice = (text: string): string =>
-  text.toLowerCase().replace(/(^|[\s\-(])(\p{L})/gu, (_, before: string, letter: string) => before + letter.toUpperCase());
 
 export class DemoCompanion {
   private items: Item[] = [];
@@ -132,13 +130,13 @@ export class DemoCompanion {
   }
 
   private byPhone(item: Item): void {
-    const title = nice(item.titles[0] ?? '');
+    const title = item.titles[0] ?? '';
     if (title) Object.assign(item, { state: 'ready', by: 'phone', title, note: '' });
     else Object.assign(item, { state: 'failed', note: 'scan_no_title' });
   }
 
   private answer(item: Item): void {
-    const title = nice(item.titles[0] ?? '');
+    const title = item.titles[0] ?? '';
     item.started = null;
     // The user did not wait, so the answer is only offered.
     if (item.state === 'ready') item.later = title;

@@ -17,6 +17,10 @@ The screens that the user sees during a scan. They are the same in each companio
 new values of an item. `ScanSettings` has the settings for an admin. Each one is a class with an
 `element`, so a companion needs no framework. `index.ts` has all that a companion uses.
 
+**Rules.** `rules.ts` has what the screen does next, with no page and no timer: the scans that are not
+saved, the back, the text reader, and when the camera can take a picture. `ScanScreen` only shows it.
+The model tests in `rules.test.ts` check each order of events. A new rule goes there.
+
 **Data.** A companion gives a `ScanState` and gets a `ScanCommand` for each tap. `view.py` makes the
 rows and the reader with the same names as `types.ts`. The screen changes nothing in the library.
 
@@ -25,7 +29,8 @@ The same item never counts 2 times in a row, also if its title and its author ch
 row then has `hold`, and the runner does not send it before this time, which is 5 seconds. The
 button needs no second reading and has no hold. A tap just after an automatic picture of the same
 item makes no second one. A person can turn the automatic picture off, and the companion keeps this
-for each person.
+for each person. The camera takes nothing by itself while the summary, a question or a title field
+is open, while the page does not show it, or after `pause(true)`.
 
 **The back.** While the user takes the back, the row waits for 60 seconds at most, so both photos go
 in 1 request. If the request is already open, the photo is kept, and the answer has a note and
@@ -52,6 +57,7 @@ because a title on a cover is data.
 - Put `scanStyles` in the page or in the shadow root 1 time, and give the parent of the screen the
   class `PAGE_CLASS`.
 - Call `open` 1 time and `close` when the user leaves the page. `close` stops the camera.
+- Call `pause(true)` before something comes in front of the screen, and `pause(false)` after it.
 - For `add`, make the row with the id of the command. The same id again is the same scan. Put the
   titles of the phone in a first reading, so the row has a result if the AI fails. The row then
   also has "Read with AI" for a second try. If `auto` is
@@ -76,4 +82,5 @@ because a title on a cover is data.
 
 ## One-way doors
 
-- The names in `types.ts`, the keys in `lang/`, and the keys that `view.py` gives.
+- The names in `types.ts`, the keys in `lang/`, and the keys that `view.py` gives. A unit test
+  compares them.

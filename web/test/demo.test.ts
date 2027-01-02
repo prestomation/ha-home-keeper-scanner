@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { AI_SECONDS, DemoCompanion, HOLD_SECONDS, PHONE, PRETEND_AI, nice } from '../demo/companion';
+import { AI_SECONDS, DemoCompanion, HOLD_SECONDS, PHONE, PRETEND_AI } from '../demo/companion';
 import { STEPS, hasResults, median, nextStep, noAnswer, report, type Results } from '../demo/report';
 import type { ScanState } from '../src/screen';
 
@@ -27,9 +27,9 @@ describe('the companion of the test page', () => {
     await add(c, 'a');
     await add(c, 'a');
     await add(c, 'b', '');
-    expect(seen.rows.map((r) => [r.state, r.by, r.fields.title, r.note])).toEqual([['ready', 'phone', 'Night Ferry', ''], ['failed', '', undefined, 'scan_no_title']]);
+    expect(seen.rows.map((r) => [r.state, r.by, r.fields.title, r.note])).toEqual([['ready', 'phone', 'NIGHT FERRY', ''], ['failed', '', undefined, 'scan_no_title']]);
     await c.send({ do: 'confirm', id: 'a', choice: null });
-    expect([seen.added[0].title, seen.added[0].by, seen.rows.length, await c.photo('a')]).toEqual(['Night Ferry', 'phone', 1, 'blob:x']);
+    expect([seen.added[0].title, seen.added[0].by, seen.rows.length, await c.photo('a')]).toEqual(['NIGHT FERRY', 'phone', 1, 'blob:x']);
   });
   it('asks the AI for 1 row at a time', async () => {
     const c = make();
@@ -88,10 +88,7 @@ describe('the companion of the test page', () => {
     for (const id of ['a', 'b']) await c.send({ do: 'phone_result', id, texts: {}, titles: [] });
     expect(states()).toEqual(['reading', 'waiting']);
     pass(c, AI_SECONDS);
-    expect(seen.rows[0].fields.title).toBe('Night Ferry');
-  });
-  it('writes a title as a person does', () => {
-    expect([nice('THE LAST ÉCLAIR'), nice("DON'T LOOK (NOW)")]).toEqual(['The Last Éclair', "Don't Look (Now)"]);
+    expect(seen.rows[0].fields.title).toBe('NIGHT FERRY');
   });
 });
 
