@@ -94,7 +94,8 @@ because a title on a cover is data.
 - **Books with a large author.** Just after a book, another one by the same author can look like the
   same item. Then no automatic picture comes, and the button always works.
 - **A new photo of the back.** The user can take a second photo of the back before the first one is
-  saved. Then the AI can read the first one. Both photos stay, so nothing is lost.
+  saved. Then the AI can read the first one. The second one goes out after that, and it takes the
+  place of the first one. So the newest photo always stays.
 - **The hand-over to another companion.** The row only says where the item belongs.
 
 ## One-way doors

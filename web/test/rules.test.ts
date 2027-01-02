@@ -189,7 +189,7 @@ describe('the buttons of a row', () => {
   const rows = fc.record({
     state: fc.constantFrom<ScanRow['state']>('waiting', 'reading', 'ready', 'failed'), hold: fc.constantFrom(0, 5), certainty: fc.constantFrom(0.4, 0.9), note: fc.constantFrom('', 'scan_ai_failed'),
     by: fc.constantFrom<ScanRow['by']>('', 'ai', 'phone'), item_id: fc.constantFrom(null, 'i'), later: fc.nat(1),
-    request_id: fc.constantFrom(null, 'q1'),
+    request_id: fc.constantFrom(null, 'q1'), searching: fc.boolean(),
     photos: fc.constantFrom<ScanRow['photos']>([], ROW.photos, [...ROW.photos, { file: 'b.jpg', side: 'back' }]),
   }).map((r) => ({ ...ROW, ...r }));
   const facts = fc.record({ reader: fc.constantFrom(...READERS), since: fc.constantFrom(0, 4, 6), phoneBusy: fc.boolean(), local: fc.constantFrom(undefined, 'saving' as const, 'unsaved' as const, 'changed' as const) });
@@ -203,6 +203,7 @@ describe('the buttons of a row', () => {
         expect(acts).toEqual(f.local === 'saving' ? [] : f.reader.problem ? ['drop-local'] : ['drop-local', 'send-local']);
         return;
       }
+      if (row.searching) return void expect(acts).toEqual(['remove']);
       // Nothing goes to an AI by a button if the label does not show one.
       if (!ai) expect(acts).not.toContain('again');
       if (!ai || !f.reader.pictures || row.photos.some((p) => p.side === 'back')) expect(acts).not.toContain('back-side');
@@ -270,6 +271,7 @@ describe('a scan', () => {
       this.flow = flow;
       for (const order of send) {
         const { command } = order;
+        if (command.do === 'add_photo') expect(this.onTheWay.filter((o) => o.command.do === 'add_photo' && o.command.id === command.id), '2 backs of 1 row on the way').toEqual([]);
         if (order.key) expect(this.onTheWay.filter((o) => o.key === order.key), 'a second command for 1 row').toEqual([]);
         if (command.do === 'confirm') expect(event.on).toBe('command');
         // The row that the user saw counts.
@@ -285,6 +287,16 @@ describe('a scan', () => {
       }
       this.check();
     }
+    /** A newer back of the same row takes the place of this one. */
+    replaced(id: string): void {
+      this.open.delete(id);
+      this.gone.add(id.replace('back:', ''));
+    }
+    /** The backs of this row that wait on the page, and that are not on their way. */
+    waiting(row: string, but: string): string[] {
+      const sending = this.onTheWay.map(({ command }) => (command.do === 'add_photo' ? `back:${command.photo_id}` : ''));
+      return [...this.open].filter((id) => id !== but && this.backs.get(id) === row && !sending.includes(id));
+    }
     note(event: rules.ScanEvent, rows: readonly string[]): void {
       const { taking } = this;
       if (event.on === 'take') this.taking = { back: this.flow.aim.back?.id ?? null, cancelled: false };
@@ -298,6 +310,7 @@ describe('a scan', () => {
         if (!event.auto && taking?.cancelled) this.gone.add(event.id);
         else if (back && !rows.includes(back)) this.gone.add(event.id);
         else this.open.add(back ? `back:${event.id}` : event.id);
+        if (back && this.open.has(`back:${event.id}`)) this.waiting(back, `back:${event.id}`).forEach((id) => this.replaced(id));
         if (!event.auto) this.taking = null;
       }
       if (event.on === 'type') this.field = event.id;
@@ -314,6 +327,10 @@ describe('a scan', () => {
       if (event.on === 'update') {
         for (const id of event.rows) this.open.delete(id);
         if (this.field && !event.rows.includes(this.field)) this.field = null;
+      }
+      if (event.on === 'sent' && !event.ok && event.order.command.do === 'add_photo') {
+        const id = rules.localId(event.order.command);
+        if (this.waiting(event.order.command.id, id).length) this.replaced(id);
       }
       if (event.on === 'sent' && event.ok) {
         const { command } = event.order;
@@ -366,7 +383,10 @@ describe('a scan', () => {
       if (command.do === 'add_photo') {
         // A photo for a row that is gone has no place. The user deleted the row.
         this.saved.add(command.photo_id);
-        row?.photos.push({ file: command.photo_id, side: 'back' });
+        // As in the kit, 1 back stays, and it must be the newest one.
+        const old = row?.photos.find((p) => p.side === 'back');
+        if (old) expect(Number(command.photo_id.slice(1)), 'an old back takes the place of a new one').toBeGreaterThanOrEqual(Number(old.file.slice(1)));
+        if (row) row.photos = [...row.photos.filter((p) => p.side !== 'back'), { file: command.photo_id, side: 'back' }];
         if (row) row.back = 0;
       }
       if (command.do === 'remove' || command.do === 'confirm') this.rows.delete(command.id);
@@ -545,6 +565,28 @@ describe('a scan', () => {
     expect(made.send).toMatchObject([{ command: { do: 'add_photo', id: 'a', photo_id: 'p', side: 'back', text: 't', titles: ['T'] }, key: 'new:back:p' }]);
     expect(go(done.flow, { on: 'no_shot' }).send).toEqual([{ command: { do: 'wait_for_back', id: 'a', on: false }, key: '' }]);
   });
+  it('sends 1 back of a row at a time, and the newest one stays', () => {
+    const second = { ...PHOTO, id: 'p2' };
+    const third = { ...PHOTO, id: 'p3' };
+    const take = [{ on: 'back', id: 'a' }, { on: 'take' }] as const;
+    const first = go(open, ...take, PHOTO);
+    const two = go(first.flow, ...take, second);
+    expect([two.send, [...two.flow.locals.keys()]]).toEqual([[], ['back:p', 'back:p2']]);
+    // A back that waits gives its place to a newer one.
+    const three = go(two.flow, ...take, third);
+    expect([...three.flow.locals.keys()]).toEqual(['back:p', 'back:p3']);
+    for (const ok of [true, false]) {
+      const next = go(three.flow, { on: 'sent', order: first.send[0], ok });
+      expect(next.send).toMatchObject([{ command: { photo_id: 'p3' }, key: 'new:back:p3' }]);
+      expect([...next.flow.locals.keys()]).toEqual(['back:p3']);
+    }
+    // A back that goes again keeps its place in the list.
+    const other = go(first.flow, { on: 'sent', order: first.send[0], ok: false }, { on: 'take' }, { ...PHOTO, id: 'n' }, { on: 'again', id: 'back:p' });
+    expect([...other.flow.locals.keys()]).toEqual(['back:p', 'n']);
+    // The save of the first one failed before the user took the second one.
+    const failed = go(first.flow, { on: 'sent', order: first.send[0], ok: false });
+    expect([...go(failed.flow, ...take, second).flow.locals.keys()]).toEqual(['back:p2']);
+  });
   it('does not free a row while its back is being saved', () => {
     const saving = go(open, { on: 'back', id: 'a' }, { on: 'take' }, PHOTO);
     // The user looks for the back again, and then does something else.
@@ -638,9 +680,9 @@ describe('a scan', () => {
     expect(go(first.flow, { on: 'back', id: 'a' }, drop).send).toEqual([]);
     expect(go(first.flow, { on: 'back', id: 'a' }, { on: 'take' }, { on: 'show', view: 'summary' }, drop).send).toEqual([]);
     expect(go(first.flow, { ...phone, rows: ['b'] }, drop).send).toEqual([]);
-    // A second photo of this back is still on the page.
+    // A second photo of this back takes its place, so the first one is not there to drop.
     const two = go(first.flow, { on: 'back', id: 'a' }, { on: 'take' }, { ...PHOTO, id: 'q' });
-    expect(two.flow.locals.size).toBe(2);
+    expect([...two.flow.locals.keys()]).toEqual(['back:q']);
     expect(go(two.flow, drop).send).toEqual([]);
     // The photo goes again, so the camera does not ask for the back.
     const again = go(first.flow, { on: 'back', id: 'a' }, { on: 'again', id: 'back:p' });

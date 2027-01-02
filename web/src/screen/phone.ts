@@ -1,6 +1,6 @@
 // Reads stored photos on this phone, with no camera and no screen of its own.
 
-import { startReader, type StartReader } from './start';
+import { startInTime, startReader, type StartReader } from './start';
 import { readInTime, readPhotos, type PhotoText, type Read, type TextReader } from './eye';
 import type { ScanRow } from './types';
 
@@ -33,6 +33,7 @@ export class PhoneReader {
   private reader: TextReader | null = null;
   private running = false;
   private closed = false;
+  private starting: AbortController | null = null;
 
   constructor(
     private readonly host: PhoneReaderHost,
@@ -47,7 +48,7 @@ export class PhoneReader {
   /** Read these rows too. A row that is in the line already is read 1 time. */
   async read(rows: Photos[]): Promise<void> {
     if (this.closed) return;
-    this.line.push(...rows.filter((row) => !this.has(row.id)));
+    for (const row of rows) if (!this.has(row.id)) this.line.push(row);
     this.host.changed();
     if (this.running) return;
     this.running = true;
@@ -60,6 +61,7 @@ export class PhoneReader {
   close(): void {
     this.closed = true;
     this.line = [];
+    this.starting?.abort();
     this.stop();
   }
 
@@ -69,7 +71,7 @@ export class PhoneReader {
       if (!this.reader) {
         // With no reader, no row can be read.
         lost = this.line.map(({ id }) => id);
-        this.reader = await this.start();
+        this.reader = await startInTime(this.start, (this.starting = new AbortController()));
         lost = [row.id];
         if (this.closed) return this.stop();
       }

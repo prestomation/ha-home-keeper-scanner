@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { READ_MS, type TextReader } from '../src/screen/eye';
 import { PhoneReader, type PhoneReaderHost } from '../src/screen/phone';
+import { START_MS, type StartReader } from '../src/screen/start';
 
 type Row = Parameters<PhoneReader['read']>[0][number];
 const row = (id: string): Row => ({ id, photos: [{ file: `${id}.jpg`, side: 'cover' }] });
@@ -12,7 +13,7 @@ const flush = async (): Promise<void> => {
 };
 
 /** A reader whose answers wait for the test. */
-function make(start?: () => Promise<TextReader>) {
+function make(start?: StartReader) {
   const open: Array<{ ok(text: string): void; fail(): void }> = [];
   const readers: Array<{ closed: boolean }> = [];
   const got: string[] = [];
@@ -106,7 +107,7 @@ describe('PhoneReader', () => {
 
   it('keeps the reader if only a photo or a save fails', async () => {
     const t = make();
-    fetched.mockImplementationOnce(async () => ({ ok: false, status: 404 }));
+    fetched.mockImplementationOnce(async () => ({ ok: false, status: 404, blob: async () => new Blob(['404: Not Found']) }));
     vi.mocked(t.host.done).mockRejectedValueOnce(new Error('full'));
     void t.phone.read([row('a'), row('b'), row('c')]);
     await flush();
@@ -120,13 +121,15 @@ describe('PhoneReader', () => {
   });
 
   it('gives up all rows if the reader does not start, and can try again', async () => {
+    vi.useFakeTimers();
     let works = false;
     const t = make(async () => {
       if (!works) throw new Error('no');
       return { read: async () => answer('HEAT') as never, close: () => undefined };
     });
-    await t.phone.read([row('a'), row('b')]);
+    await t.phone.read([row('a'), row('b'), row('b')]);
     expect(t.lost).toEqual([['a', 'b']]);
+    expect(vi.getTimerCount()).toBe(0);
     works = true;
     await t.phone.read([row('a')]);
     expect(t.got).toEqual(['a:HEAT']);
@@ -161,27 +164,114 @@ describe('PhoneReader', () => {
     expect([t.got, t.lost, t.phone.has('b'), read.mock.calls]).toEqual([[], [], false, []]);
   });
 
-  it('gives each row 1 result, whatever fails', async () => {
-    await fc.assert(
-      fc.asyncProperty(fc.array(fc.tuple(fc.integer({ min: 0, max: 5 }), fc.boolean()), { maxLength: 12 }), async (steps) => {
-        const t = make();
-        const asked: string[] = [];
-        for (const [n, fails] of steps) {
-          const id = `r${n}`;
-          if (!t.phone.has(id)) asked.push(id);
-          void t.phone.read([row(id)]);
-          await flush();
-          expect(t.open.length).toBeLessThanOrEqual(1);
-          if (fails) t.open.pop()?.fail();
-          await flush();
+  it('gives up a reader that never starts, and closes it if it comes late', async () => {
+    vi.useFakeTimers();
+    const starts: Array<{ stop: AbortSignal; ok(reader: TextReader): void }> = [];
+    const t = make((stop) => new Promise((ok) => starts.push({ stop, ok })));
+    void t.phone.read([row('a'), row('b')]);
+    await vi.advanceTimersByTimeAsync(START_MS - 1);
+    expect([t.lost, starts[0].stop.aborted]).toEqual([[], false]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([t.lost, starts[0].stop.aborted]).toEqual([[['a', 'b']], true]);
+    const late = { read: vi.fn(), close: vi.fn() };
+    starts[0].ok(late);
+    await flush();
+    expect(late.close).toHaveBeenCalledTimes(1);
+    // The user can try again, and a reader that started has no limit.
+    void t.phone.read([row('a')]);
+    const close = vi.fn();
+    starts[1].ok({ read: async () => answer('HEAT') as never, close });
+    await flush();
+    expect(t.got).toEqual(['a:HEAT']);
+    await vi.advanceTimersByTimeAsync(START_MS);
+    expect([t.lost.length, starts[1].stop.aborted, vi.getTimerCount()]).toEqual([1, false, 0]);
+    // The user leaves during a start.
+    void t.phone.read([row('c')]);
+    t.phone.close();
+    await flush();
+    expect([starts[2].stop.aborted, t.lost.length, vi.getTimerCount()]).toEqual([true, 1, 0]);
+  });
+
+  type Wait = { what: string; ok(): void; fail(): void };
+  /** Each step of the work waits for the test, and the host writes down what it hears. */
+  function slow() {
+    const waits: Wait[] = [];
+    const readers: Array<{ closed: boolean }> = [];
+    const heard: string[] = [];
+    const got: string[] = [];
+    const lost: string[] = [];
+    const later = <T>(what: string, value: () => T): Promise<T> =>
+      new Promise((resolve, reject) => waits.push({ what, ok: () => resolve(value()), fail: () => reject(new Error(what)) }));
+    fetched.mockImplementation(() => later('load', () => ({ ok: true, blob: async () => new Blob(['x']) })));
+    const phone = new PhoneReader({
+      photo: (file) => (heard.push('photo'), later('address', () => file)),
+      done: (id) => (heard.push('done'), later('done', () => void got.push(id))),
+      failed: (ids) => (heard.push('failed'), void lost.push(...ids)),
+      changed: () => void heard.push('changed'),
+    }, () => later('start', () => {
+      const reader = { closed: false };
+      readers.push(reader);
+      return { read: () => later('read', () => answer('HEAT') as never), close: () => void (reader.closed = true) };
+    }));
+    return { phone, waits, readers, heard, got, lost };
+  }
+
+  it('asks for no photo if the user leaves just after the start', async () => {
+    for (let ticks = 0; ticks < 6; ticks++) {
+      const close = vi.fn();
+      const t = make(async () => ({ read: vi.fn(), close }));
+      const photo = vi.spyOn(t.host, 'photo');
+      void t.phone.read([row('a')]);
+      for (let i = 0; i < ticks; i++) await Promise.resolve();
+      const before = photo.mock.calls.length;
+      t.phone.close();
+      await flush();
+      expect([close.mock.calls.length, photo.mock.calls.length, t.lost]).toEqual([1, before, []]);
+    }
+  });
+
+  it('gives each row 1 result and closes each reader, whatever fails, and says nothing after the end', async () => {
+    const steps = fc.array(fc.oneof(
+      { weight: 3, arbitrary: fc.record({ do: fc.constant('read' as const), n: fc.nat(5), photos: fc.integer({ min: 1, max: 2 }) }) },
+      { weight: 9, arbitrary: fc.record({ do: fc.constant('end' as const), n: fc.nat(3), ok: fc.boolean() }) },
+      { weight: 1, arbitrary: fc.record({ do: fc.constant('close' as const) }) },
+    ), { maxLength: 40, size: 'max' });
+    await fc.assert(fc.asyncProperty(steps, async (list) => {
+      const t = slow();
+      const asked: string[] = [];
+      let silent: number | null = null;
+      const end = async (i: number, ok: boolean): Promise<void> => {
+        const [wait] = t.waits.splice(i % t.waits.length, 1);
+        wait[ok ? 'ok' : 'fail']();
+        await flush();
+      };
+      for (const one of list) {
+        if (one.do === 'close') {
+          t.phone.close();
+          silent ??= t.heard.length;
+        } else if (one.do === 'end') {
+          if (t.waits.length) await end(one.n, one.ok);
+        } else {
+          const id = `r${one.n}`;
+          if (silent === null && !t.phone.has(id)) asked.push(id);
+          void t.phone.read([{ id, photos: [{ file: 'a', side: 'cover' as const }, { file: 'b', side: 'back' as const }].slice(0, one.photos) }]);
+          expect(t.phone.has(id)).toBe(silent === null);
         }
-        for (let i = 0; i < 20 && t.open.length; i++) {
-          t.open.pop()?.ok('HEAT');
-          await flush();
-        }
-        expect([...t.got.map((x) => x.split(':')[0]), ...t.lost.flat()].sort()).toEqual(asked.sort());
-        expect(t.readers.every((reader) => reader.closed)).toBe(true);
-      }),
-    );
+        await flush();
+        // 1 reader, and 1 picture in it.
+        expect(t.readers.filter((reader) => !reader.closed).length + t.waits.filter(({ what }) => what === 'start').length).toBeLessThanOrEqual(1);
+        expect(t.waits.filter(({ what }) => what === 'read').length).toBeLessThanOrEqual(1);
+        if (silent !== null) expect(t.heard.length, 'a call after the end').toBe(silent);
+      }
+      for (let i = 0; i < 200 && t.waits.length; i++) await end(0, true);
+      expect(t.waits).toEqual([]);
+      const results = [...t.got, ...t.lost].sort();
+      if (silent === null) expect(results).toEqual(asked.sort());
+      else {
+        expect(t.heard.length, 'a call after the end').toBe(silent);
+        expect(results.every((id) => results.filter((x) => x === id).length <= asked.filter((x) => x === id).length)).toBe(true);
+      }
+      expect(t.readers.every((reader) => reader.closed)).toBe(true);
+    }), { numRuns: 300 });
   });
 });

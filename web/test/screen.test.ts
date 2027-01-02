@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OcrResult } from '../src/ocr';
 import type { TextReader } from '../src/screen/eye';
 import { ScanScreen } from '../src/screen/screen';
+import { START_MS, type StartReader } from '../src/screen/start';
 import { texts } from '../src/screen/text';
 import type { ScanCommand, ScanHost, ScanReader, ScanRow, ScanState } from '../src/screen/types';
 
@@ -406,7 +407,7 @@ describe('a change during an action', () => {
 describe('the text reader', () => {
   it('starts 1 time for 2 taps', async () => {
     let ready: (r: TextReader) => void = () => undefined;
-    const startReader = vi.fn<() => Promise<TextReader>>(() => new Promise((done) => (ready = done)));
+    const startReader = vi.fn<StartReader>(() => new Promise((done) => (ready = done)));
     startReader.mockRejectedValueOnce(new Error(''));
     await open(state({ auto: false }), { startReader });
     const again = $('[data-act=start-reader]');
@@ -780,6 +781,19 @@ it('the summary ends the back', async () => {
   expect(sent).toEqual([true, false].map((on) => ({ do: 'wait_for_back', id: 'a', on })));
 });
 
+describe('a text reader that gives no answer', () => {
+  it('stops after the limit, and the user can start it again', async () => {
+    const stops: AbortSignal[] = [];
+    void open(state(), { startReader: (stop) => new Promise(() => stops.push(stop)) });
+    await settle(START_MS);
+    expect([stops.length, stops[0].aborted, text().includes('The text reader stopped.')]).toEqual([1, true, true]);
+    await tap('start-reader');
+    expect(stops.map((stop) => stop.aborted)).toEqual([true, false]);
+    screen.close();
+    expect(stops[1].aborted).toBe(true);
+  });
+});
+
 describe('a scan that the user left', () => {
   it('turns the camera off and takes nothing, and goes on after open', async () => {
     fail = new Error('no network');
@@ -790,6 +804,7 @@ describe('a scan that the user left', () => {
     const reads = reader.read.mock.calls.length;
     screen.park();
     expect(track.stop).toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
     await settle(5000);
     expect([reader.read.mock.calls.length, screen.unsaved, gum.mock.calls.length]).toEqual([reads, 1, 1]);
     document.body.append(screen.element);

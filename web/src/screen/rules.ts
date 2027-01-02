@@ -270,10 +270,29 @@ function aimAt(flow: Flow, { aim, send }: Turn): Step {
   return { flow: { ...flow, aim }, send: orders };
 }
 
-/** Keep a new scan on the page until the companion has it. */
+const keyOf = (command: NewScan): string => `new:${localId(command)}`;
+
+/**
+ * Keep a new scan on the page until the companion has it.
+ *
+ * The companion keeps 1 back for a row, and the last one that comes wins. So the page sends 1 at
+ * a time, and a new back takes the place of an older one that is not on its way.
+ */
 function add(flow: Flow, command: NewScan, url: string, changed = false): Step {
-  const next = { ...flow, locals: keep(flow.locals, command, url, changed ? 'changed' : 'saving') };
-  return changed ? only(next) : order(next, `new:${localId(command)}`, command);
+  const backs = command.do === 'add_photo' ? backsOf(flow, command.id).map((l) => l.command) : [];
+  const old = backs.filter((c) => !flow.busy.has(keyOf(c)));
+  const locals = drop(flow.locals, old.map(localId).filter((id) => id !== localId(command)));
+  const next = { ...flow, locals: keep(locals, command, url, changed ? 'changed' : 'saving') };
+  return changed || old.length < backs.length ? only(next) : order(next, keyOf(command), command);
+}
+
+/** A back is saved, or not. Then the newer one that waited for that goes out. */
+function afterBack(before: Flow, row: string, id: string, ok: boolean): Step {
+  const newer = backsOf(before, row).find((l) => localId(l.command) !== id);
+  const flow = newer && !ok ? { ...before, locals: drop(before.locals, [id]) } : before;
+  if (newer?.state === 'saving') return order(flow, keyOf(newer.command), newer.command);
+  // The user takes this back again, and the word for that did not go out yet.
+  return { flow, send: flow.aim.back?.id === row ? wait(flow, row) : [] };
 }
 
 function shot(before: Flow, { id, shot: made, url, auto }: Extract<ScanEvent, { on: 'shot' }>): Step {
@@ -342,8 +361,7 @@ export function step(flow: Flow, event: ScanEvent): Step {
     case 'sent': {
       const next = sentOne(flow, event);
       const { command } = event.order;
-      // The user takes this back again, and the word for that did not go out yet.
-      return { flow: next, send: command.do === 'add_photo' && next.aim.back?.id === command.id ? wait(next, command.id) : [] };
+      return command.do === 'add_photo' ? afterBack(next, command.id, localId(command), event.ok) : only(next);
     }
     case 'side': return aimAt(flow, pickSide(flow.aim, event.side));
     case 'back': return aimAt({ ...flow, view: 'camera' }, startBack(flow.aim, event.id));

@@ -13,7 +13,7 @@ import { RowList, focused, sameControl, type ListRow } from './list';
 import { readStored } from './phone';
 import { rowHtml, rowTitle, subText, titleForm, type RowView } from './rows';
 import * as rules from './rules';
-import { startReader, type StartReader } from './start';
+import { startInTime, startReader, type StartReader } from './start';
 import { addedHtml, summaryFoot, summaryHead, summaryOf, type Filter } from './summary';
 import type { ScanCommand, ScanHost, ScanReader, ScanRow, ScanState } from './types';
 
@@ -68,6 +68,7 @@ export class ScanScreen {
   private phoneLine: Promise<void> = Promise.resolve();
   private light = false;
   private clock: ReturnType<typeof setInterval> | undefined;
+  private starting: AbortController | null = null;
 
   constructor(
     private readonly host: ScanHost,
@@ -132,6 +133,7 @@ export class ScanScreen {
     void this.go({ on: 'close' });
     clearInterval(this.clock);
     this.camera.stop();
+    this.starting?.abort();
     this.eye.close();
     this.element.remove();
   }
@@ -160,7 +162,7 @@ export class ScanScreen {
     this.render();
     if (!start) return;
     try {
-      const reader = await this.parts.startReader();
+      const reader = await startInTime(this.parts.startReader, (this.starting = new AbortController()));
       if (this.flow.closed) return reader.close();
       this.eye.reader = reader;
       this.reading = rules.readerStarted(this.reading, true);
