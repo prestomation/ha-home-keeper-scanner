@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0b2
+
+### Added
+
+- **Text reader.** The camera, the barcode reader, a text reader for the browser with no cloud, and a call to an AI entity of Home Assistant.
+
 ## 0.1.0b1
 
 ### Added

@@ -208,12 +208,18 @@ def read_again(queue: Queue, row: Row) -> tuple[Queue, str]:
         queue = _put(queue, fresh)
         if not row.reader.is_ai:
             return queue, old.id
-        return send_again(queue, old.id, row.reader, row.changed), old.id
+        again = send_again(queue, old.id, row.reader, row.changed, row.user_id)
+        return again, old.id
     return add(queue, row), row.id
 
 
-def send_again(queue: Queue, row_id: str, reader: Reader, now: float) -> Queue:
-    """The user tapped "Try again" or "Read with AI"."""
+def send_again(
+    queue: Queue, row_id: str, reader: Reader, now: float, user_id: str
+) -> Queue:
+    """The user tapped "Try again" or "Read with AI".
+
+    ``user_id`` is the user who tapped, because that user must be allowed to use the AI.
+    """
     row = find(queue, row_id)
     if row.state not in (READY, FAILED):
         raise QueueError("scan_busy")
@@ -221,7 +227,12 @@ def send_again(queue: Queue, row_id: str, reader: Reader, now: float) -> Queue:
         return _put(queue, replace(row, state=READING, changed=now, note=""))
     if not reader.is_ai or not _can_send(row, reader):
         raise QueueError("scan_nothing_to_send")
-    return _put(queue, replace(row, state=WAITING, reader=reader, changed=now, note=""))
+    return _put(
+        queue,
+        replace(
+            row, state=WAITING, reader=reader, changed=now, note="", user_id=user_id
+        ),
+    )
 
 
 def read_on_phone(

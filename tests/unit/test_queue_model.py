@@ -119,7 +119,7 @@ class Scans(RuleBasedStateMachine):
     @rule(row_id=rows, reader=readers)
     def try_again(self, row_id: str, reader: Reader) -> None:
         try:
-            self.queue = q.send_again(self.queue, row_id, reader, self.now)
+            self.queue = q.send_again(self.queue, row_id, reader, self.now, "u")
         except q.QueueError:
             return
         self.private = False
