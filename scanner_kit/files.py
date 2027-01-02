@@ -242,7 +242,7 @@ class PhotoView(HomeAssistantView):
     async def post(self, request: web.Request, file: str) -> web.Response:
         """Store the JPEG picture in the body. ``?side=`` is cover, spine or back."""
         if not request[KEY_HASS_USER].is_admin:
-            return web.Response(status=HTTPStatus.UNAUTHORIZED)
+            return web.Response(status=HTTPStatus.FORBIDDEN)
         if (files := self._files()) is None:
             return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
         if (request.content_length or 0) > MAX_BYTES:

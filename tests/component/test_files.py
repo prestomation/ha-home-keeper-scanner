@@ -216,7 +216,7 @@ async def test_the_view(
     user = await client(hass_read_only_access_token)
     assert (await user.get(URL + ONE)).status == 200
     assert (await user.get(URL + TWO)).status == 404
-    assert (await user.post(f"{URL}{'c' * 32}.jpg?side=cover")).status == 401
+    assert (await user.post(f"{URL}{'c' * 32}.jpg?side=cover")).status == 403
 
     nobody = await hass_client_no_auth()
     assert (await nobody.get(URL + ONE)).status == 401

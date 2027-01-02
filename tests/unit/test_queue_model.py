@@ -287,7 +287,8 @@ class Scans(RuleBasedStateMachine):
                 assert after.reading == before.reading, "the screen changed by itself"
             return
         title = f"answer {request}"
-        self.queue = q.answer(self.queue, request, {"title": title}, self.now)
+        fields = {"title": title, "creator": title}
+        self.queue = q.answer(self.queue, request, fields, self.now)
         if before is not None and request not in self.stopped:
             self.answers.setdefault(row_id, []).append(title)
             row = self.row(row_id)
@@ -327,11 +328,15 @@ class Scans(RuleBasedStateMachine):
 
     @invariant()
     def no_answer_is_lost(self) -> None:
-        for row_id, titles in getattr(self, "answers", {}).items():
+        # A typed title replaces the title of an answer, but not its other fields. The
+        # typed reading is a copy, so an answer can be there more than 1 time.
+        for row_id, answers in getattr(self, "answers", {}).items():
             row = self.row(row_id)
             assert row is not None
-            found = [r.fields["title"] for r in row.readings if r.by == q.BY_AI]
-            assert [t for t in found if t in titles] == titles
+            found = dict.fromkeys(
+                r.fields.get("creator") for r in row.readings if r.by == q.BY_AI
+            )
+            assert [a for a in found if a in answers] == answers
 
     @invariant()
     def the_ai_has_no_more_than_the_limit(self) -> None:
