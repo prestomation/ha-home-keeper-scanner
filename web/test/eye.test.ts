@@ -69,6 +69,56 @@ describe('Eye', () => {
     }
     expect(on.shot).not.toHaveBeenCalled();
   });
+  it.each([
+    ['the automatic picture goes off', (eye: Eye) => (eye.auto = false), 0],
+    ['nothing changes', () => undefined, 1],
+  ])('looks again after the photo is cut: %s', async (_, change, count) => {
+    const { eye, on } = make(reader(async () => result('HEAT')));
+    await eye.frame(video);
+    const toBlob = vi.fn((done: (b: Blob) => void) => {
+      change(eye);
+      done(new Blob(['x']));
+    });
+    const before = document.createElement;
+    vi.mocked(document.createElement).mockImplementation(((name: string) => (name === 'canvas' ? { getContext: () => ({ drawImage: () => undefined }), toBlob } : before(name))) as typeof document.createElement);
+    await eye.frame(video);
+    expect([toBlob.mock.calls.length, on.shot.mock.calls.length]).toEqual([1, count]);
+  });
+  it('takes nothing after it is closed, also if a reading ends then', async () => {
+    let answer: (r: OcrResult) => void = () => undefined;
+    const text = reader(async () => result('HEAT'));
+    const { eye, on } = make(text);
+    await eye.frame(video);
+    text.read.mockImplementation(() => new Promise((done) => (answer = done)));
+    const frame = eye.frame(video);
+    await vi.waitFor(() => expect(text.read).toHaveBeenCalledTimes(2));
+    eye.close();
+    on.seen.mockClear();
+    answer(result('HEAT'));
+    await frame;
+    expect([eye.paused, on.shot.mock.calls.length, on.seen.mock.calls.length]).toEqual([true, 0, 0]);
+  });
+  it('takes the side and the place of the tap, also if they change before the picture is ready', async () => {
+    const text = reader(async () => result('HEAT'));
+    const { eye } = make(text);
+    eye.side = 'back';
+    const back = eye.take(video);
+    eye.side = 'spine';
+    expect((await back)?.side).toBe('back');
+    eye.lookAt(0.2, 0.5);
+    const spine = eye.take(video);
+    eye.lookAt(0.9, 0.5);
+    await spine;
+    expect(text.read.mock.lastCall?.[1]?.focus).toEqual({ x: 0.2, y: 0.5 });
+  });
+  it('takes a front by itself also if its back had the same text', async () => {
+    const { eye, on } = make(reader(async () => result('HEAT')));
+    eye.side = 'back';
+    await eye.take(video);
+    eye.side = 'spine';
+    for (let i = 0; i < 3; i++) await eye.frame(video);
+    expect(on.shot).toHaveBeenCalledOnce();
+  });
   it('shows the spines but takes nothing if the automatic picture is off', async () => {
     const text = reader(async () => result('HEAT'));
     const { eye, on } = make(text);

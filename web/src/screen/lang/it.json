@@ -28,6 +28,7 @@
   "again.body_phone.one": "Questo telefono legge le foto di {n} elemento. Confronti il risultato prima che modifichi l’elemento.",
   "again.body_phone.other": "Questo telefono legge le foto di {n} elementi. Confronti ogni risultato prima che modifichi un elemento.",
   "again.title": "Rileggere questi elementi?",
+  "back.gone": "Questo articolo non è più nell’elenco, quindi non viene salvata nessuna foto del retro.",
   "camera.busy": "Un’altra app sta usando la fotocamera. Chiudila e riprova.",
   "camera.denied": "Nessun accesso alla fotocamera. Consenti la fotocamera nel browser o scrivi il titolo.",
   "camera.insecure": "La fotocamera richiede HTTPS. Apri Home Assistant con un indirizzo HTTPS o scrivi il titolo.",

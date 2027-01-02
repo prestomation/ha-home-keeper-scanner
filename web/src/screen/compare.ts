@@ -24,18 +24,27 @@ export interface CompareOptions {
   done(fields: string[]): Promise<void>;
 }
 
+const PAIR = ['kind', 'label'];
+/** The fields that the user takes at the same time. A label says what an item of the kind "other" is. */
+const together = (field: string): string[] => (PAIR.includes(field) ? PAIR : [field]);
+
 export class CompareView {
   readonly element = document.createElement('section');
   private readonly on: Set<string>;
   private busy = false;
 
   constructor(private readonly options: CompareOptions) {
-    this.on = new Set(options.differences.filter((d) => d.selected).map((d) => d.field));
+    const on = options.differences.filter((d) => d.selected).map((d) => d.field);
+    this.on = new Set(on.filter((field) => options.differences.every((d) => d.selected || !together(field).includes(d.field))));
     this.element.className = 'hks hks-compare';
     this.element.addEventListener('change', (event) => {
       const box = event.target as HTMLInputElement;
-      if (box.checked) this.on.add(box.name);
-      else this.on.delete(box.name);
+      for (const name of together(box.name)) {
+        const other = this.element.querySelector<HTMLInputElement>(`input[name="${name}"]`);
+        if (!other) continue;
+        other.checked = box.checked;
+        this.on[box.checked ? 'add' : 'delete'](name);
+      }
       this.foot();
     });
     this.element.addEventListener('click', (event) => {

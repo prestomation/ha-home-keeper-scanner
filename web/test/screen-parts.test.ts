@@ -208,6 +208,22 @@ describe('CompareView', () => {
     tap(view, 'keep');
     expect(done.mock.calls).toEqual([[['title']], [['title', 'year']], [[]]]);
   });
+  it.each([[true, true, 2], [true, false, 0], [false, false, 0]])('takes the kind and its label together (%s, %s)', (kind, label, n) => {
+    const pair = (field: string, selected: boolean): Difference => ({ field, old: '', new: 'x', by_hand: !selected, selected });
+    const view = open(vi.fn(), [pair('kind', kind), pair('label', label), pair('year', false)]);
+    const box = (name: string): HTMLInputElement => view.querySelector(`[name=${name}]`) as HTMLInputElement;
+    const on = (): boolean[] => ['kind', 'label', 'year'].map((name) => box(name).checked);
+    expect(on()).toEqual([n > 0, n > 0, false]);
+    box('label').click();
+    expect(on()).toEqual([!n, !n, false]);
+    box('kind').click();
+    expect(on()).toEqual([n > 0, n > 0, false]);
+    box('year').click();
+    expect(on()).toEqual([n > 0, n > 0, true]);
+    // A kind with no label, such as movie, goes alone.
+    const alone = open(vi.fn(), [pair('kind', true)]);
+    expect((alone.querySelector('[name=kind]') as HTMLInputElement).checked).toBe(true);
+  });
   it('sends nothing with no field, and shows an error', async () => {
     const done = vi.fn(async () => Promise.reject(new Error('')));
     const view = open(done);

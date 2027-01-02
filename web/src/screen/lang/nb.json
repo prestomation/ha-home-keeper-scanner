@@ -28,6 +28,7 @@
   "again.body_phone.one": "Denne telefonen leser bildene av {n} element. Du sammenligner resultatet før det endrer elementet.",
   "again.body_phone.other": "Denne telefonen leser bildene av {n} elementer. Du sammenligner hvert resultat før det endrer et element.",
   "again.title": "Lese disse elementene på nytt?",
+  "back.gone": "Elementet er ikke lenger i listen, så det lagres ikke noe bilde av baksiden.",
   "camera.busy": "En annen app bruker kameraet. Lukk den og prøv igjen.",
   "camera.denied": "Ingen tilgang til kameraet. Tillat kameraet i nettleseren, eller skriv tittelen.",
   "camera.insecure": "Kameraet krever HTTPS. Åpne Home Assistant med en HTTPS-adresse, eller skriv tittelen.",

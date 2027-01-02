@@ -28,6 +28,7 @@
   "again.body_phone.one": "This phone reads the photos of {n} item. You compare the result before it changes the item.",
   "again.body_phone.other": "This phone reads the photos of {n} items. You compare each result before it changes an item.",
   "again.title": "Read these items again?",
+  "back.gone": "This item is no longer in the list, so no photo of its back is kept.",
   "camera.busy": "Another app uses the camera. Close it and try again.",
   "camera.denied": "No access to the camera. Allow the camera in the browser, or type the title.",
   "camera.insecure": "The camera needs HTTPS. Open Home Assistant with an HTTPS address, or type the title.",

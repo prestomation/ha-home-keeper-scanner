@@ -28,6 +28,7 @@
   "again.body_phone.one": "Deze telefoon leest de foto’s van {n} item. Je vergelijkt het resultaat voordat het item wordt gewijzigd.",
   "again.body_phone.other": "Deze telefoon leest de foto’s van {n} items. Je vergelijkt elk resultaat voordat het een item wijzigt.",
   "again.title": "Deze items opnieuw lezen?",
+  "back.gone": "Dit item staat niet meer in de lijst, dus er wordt geen foto van de achterkant bewaard.",
   "camera.busy": "Een andere app gebruikt de camera. Sluit die en probeer het opnieuw.",
   "camera.denied": "Geen toegang tot de camera. Sta de camera toe in de browser of typ de titel.",
   "camera.insecure": "De camera heeft HTTPS nodig. Open Home Assistant met een HTTPS-adres of typ de titel.",

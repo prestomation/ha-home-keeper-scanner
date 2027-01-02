@@ -28,6 +28,7 @@
   "again.body_phone.one": "Este celular lê as fotos de {n} item. Você compara o resultado antes que ele altere o item.",
   "again.body_phone.other": "Este celular lê as fotos de {n} itens. Você compara cada resultado antes que ele altere um item.",
   "again.title": "Ler estes itens de novo?",
+  "back.gone": "Este item não está mais na lista, então nenhuma foto do verso foi guardada.",
   "camera.busy": "Outro app está usando a câmera. Feche-o e tente de novo.",
   "camera.denied": "Sem acesso à câmera. Permita a câmera no navegador ou digite o título.",
   "camera.insecure": "A câmera precisa de HTTPS. Abra o Home Assistant com um endereço HTTPS ou digite o título.",

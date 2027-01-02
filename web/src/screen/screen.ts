@@ -33,8 +33,6 @@ const PARTS: ScanParts = {
   newId,
 };
 
-const readerKey = ({ ai, name, pictures, problem }: ScanReader): string => JSON.stringify([ai, name, pictures, problem]);
-
 const SHELL = `<div class="hks-head"></div>
 <div class="hks-who" role="status"></div>
 <div class="hks-cols">
@@ -55,31 +53,19 @@ export class ScanScreen {
   private readonly eye: Eye;
   private readonly list: RowList;
   private since = Date.now();
-  private view: 'camera' | 'summary' = 'camera';
   private filter: Filter = 'all';
   private cameraResult: StartResult | 'opening' = 'opening';
   private reading: rules.ReaderState = { at: 'off', again: false };
-  /** What the user wants, while the companion saves it. */
-  private wantAuto: boolean | null = null;
   private failedPhotos = new Set<string>();
   private error = false;
-  private locals: rules.Locals = new Map();
+  private flow: rules.Flow;
   /** The address of each stored photo. It is empty while it loads. */
   private readonly photos = new Map<string, string>();
-  /** The rows with an open command. A second tap does nothing. */
-  private readonly busy = new Set<string>();
   private readonly phoneBusy = new Set<string>();
   /** The phone reads 1 row at a time. */
   private phoneLine: Promise<void> = Promise.resolve();
-  private typing: string | null = null;
-  private aim: rules.Aim;
-  private taking = false;
-  /** The questions that are open, and if the companion shows something else. */
-  private asking = 0;
-  private held = false;
   private light = false;
   private clock: ReturnType<typeof setInterval> | undefined;
-  private closed = false;
 
   constructor(
     private readonly host: ScanHost,
@@ -91,16 +77,16 @@ export class ScanScreen {
     this.element.innerHTML = SHELL;
     this.list = new RowList(this.part('list'));
     this.eye = new Eye(() => ({ width: this.part('cam').clientWidth, height: this.part('cam').clientHeight }), {
-      shot: (shot) => void this.add(shot, true),
+      shot: (shot) => this.shot(shot, true),
       seen: (seen) => this.showSeen(seen),
       lost: () => this.readerLost(),
     });
     this.eye.visible = () => this.element.isConnected && (this.part('cam').checkVisibility?.() ?? true);
-    this.aim = { side: this.eye.side, back: null };
+    this.flow = rules.newFlow(state.reader, state.rows.map((row) => row.id), state.auto, this.eye.side);
     this.camera = new Camera((video) => this.eye.frame(video), 180, () => this.render());
     this.part('video').append(this.camera.video);
     this.element.addEventListener('click', (event) => void this.click(event));
-    this.element.addEventListener('submit', (event) => void this.submit(event));
+    this.element.addEventListener('submit', (event) => this.submit(event));
   }
 
   /** Open the camera and load the text reader. */
@@ -112,29 +98,29 @@ export class ScanScreen {
 
   /** The companion has a new state. */
   update(state: ScanState): void {
-    if (readerKey(state.reader) !== readerKey(this.state.reader)) this.eye.reset();
+    if (rules.readerKey(state.reader) !== rules.readerKey(this.state.reader)) this.eye.reset();
     this.state = state;
     this.since = Date.now();
     for (const file of this.failedPhotos) this.photos.delete(file);
     this.failedPhotos.clear();
-    this.setLocals(rules.drop(this.locals, state.rows.map((row) => row.id)));
-    const { back } = this.aim;
-    if (back && !state.rows.some((r) => r.id === back.id)) this.turn(rules.endBack(this.aim, false));
-    this.render();
+    this.go({ on: 'update', reader: state.reader, rows: state.rows.map((row) => row.id), auto: state.auto });
+  }
+
+  /** The number of scans that are only on this page. `close` loses them, so ask the user before. */
+  get unsaved(): number {
+    return rules.lostIfLeft(this.flow);
   }
 
   /** The companion shows something in front of the scan, so the camera takes nothing. */
   pause(on: boolean): void {
-    this.held = on;
-    this.render();
+    this.go({ on: 'pause', held: on });
   }
 
   close(): void {
-    this.closed = true;
+    this.go({ on: 'close' });
     clearInterval(this.clock);
     this.camera.stop();
     this.eye.close();
-    this.setLocals(new Map());
     this.element.remove();
   }
 
@@ -150,7 +136,7 @@ export class ScanScreen {
   }
 
   private readerLost(): void {
-    if (!this.closed) void this.runReader(rules.readerLost(this.reading));
+    if (!this.flow.closed) void this.runReader(rules.readerLost(this.reading));
   }
 
   private loadReader(): Promise<void> {
@@ -163,7 +149,7 @@ export class ScanScreen {
     if (!start) return;
     try {
       const reader = await this.parts.startReader();
-      if (this.closed) return reader.close();
+      if (this.flow.closed) return reader.close();
       this.eye.reader = reader;
       this.reading = rules.readerStarted(this.reading, true);
     } catch {
@@ -174,82 +160,51 @@ export class ScanScreen {
 
   /** True if a picture can be used now. */
   private canTake(): boolean {
-    const camera = this.cameraResult === 'ok' && !this.camera.stalled();
-    return rules.canTake({ camera, taking: this.taking, reader: this.state.reader, text: this.reading.at });
+    return rules.canTake(this.flow, this.cameraResult === 'ok' && !this.camera.stalled(), this.reading.at);
   }
 
   private async take(): Promise<void> {
     if (!this.canTake()) return;
-    this.taking = true;
-    this.render();
-    const { back } = this.aim;
-    const before = readerKey(this.state.reader);
+    this.go({ on: 'take' });
     try {
       const shot = await this.eye.take(this.camera.video);
-      if (this.closed || !shot) return;
-      const changed = readerKey(this.state.reader) !== before;
-      if (!back) void this.add(shot, false, changed);
-      else if (this.aim.back === back) this.addBack(back.id, shot, changed);
+      if (shot) this.shot(shot, false);
+      else this.go({ on: 'no_shot' });
     } catch {
+      this.go({ on: 'no_shot' });
       this.tell(this.host.say('camera.stopped'));
-    } finally {
-      this.taking = false;
-      this.render();
     }
   }
 
-  private async add({ side, photo, text, titles }: Shot, auto: boolean, changed = false): Promise<void> {
-    const { say } = this.host;
-    const id = this.parts.newId();
-    this.tell(say(changed ? 'row.reader_changed' : 'scan.taken', { title: titles[0] ?? say('row.new') }));
-    await this.sendNew({ do: 'add', id, auto, side, photo, text, titles }, URL.createObjectURL(photo), changed);
+  private shot(shot: Shot, auto: boolean): void {
+    const url = URL.createObjectURL(shot.photo);
+    this.go({ on: 'shot', id: this.parts.newId(), shot, url, auto });
+    if (![...this.flow.locals.values()].some((local) => local.photo === url)) URL.revokeObjectURL(url);
   }
 
-  /** The photo stays in the list until the companion has it. */
-  private addBack(id: string, { photo, text, titles }: Shot, changed: boolean): void {
-    void this.sendNew({ do: 'add_photo', id, photo_id: this.parts.newId(), side: 'back', photo, text, titles }, URL.createObjectURL(photo), changed);
-    this.turn(rules.endBack(this.aim, false));
-  }
-
-  /** Look at the side of `aim`, and tell the companion. */
-  private turn({ aim, send }: rules.Turn): void {
-    if (aim === this.aim) return;
-    this.aim = aim;
-    this.eye.side = aim.side;
-    for (const command of send) void this.send(command);
-  }
-
-  private async sendNew(command: rules.NewScan, photo: string, changed = false): Promise<void> {
-    const id = rules.localId(command);
-    this.setLocals(rules.keep(this.locals, command, photo, changed ? 'changed' : 'saving'));
-    this.render();
-    if (changed) return;
-    // It has its own key, because the row can already have buttons before this ends.
-    const ok = await this.send(command, `new:${id}`);
-    this.setLocals(rules.sent(this.locals, id, ok));
+  /** Ask the rules what comes next, and do it. */
+  private go(event: rules.ScanEvent): void {
+    const before = this.flow;
+    const { flow, send, say } = rules.step(before, event);
+    this.flow = flow;
+    if (flow.aim !== before.aim) this.eye.side = flow.aim.side;
+    // Free the pictures of the scans that are gone.
+    for (const [id, { photo }] of before.locals) if (photo && !flow.locals.has(id)) URL.revokeObjectURL(photo);
+    if (say) this.tell(this.host.say(say.key, { title: say.title ?? this.host.say('row.new') }));
+    for (const order of send) void this.send(order);
     this.render();
   }
 
-  /** Free the pictures of the scans that are gone. */
-  private setLocals(next: rules.Locals): void {
-    for (const [id, { photo }] of this.locals) if (photo && !next.has(id)) URL.revokeObjectURL(photo);
-    this.locals = next;
-  }
-
-  /** True if the companion did it. A second command for the same row waits for a new tap. */
-  private async send(command: ScanCommand, id = ''): Promise<boolean> {
-    if (id && this.busy.has(id)) return false;
-    this.busy.add(id);
+  private async send(order: rules.Order): Promise<void> {
+    let ok = true;
     try {
-      await this.host.send(command);
+      await this.host.send(order.command);
       if (this.error) this.tell('');
-      return true;
     } catch (err) {
+      ok = false;
       this.tell((err as Error | undefined)?.message || this.host.say('error.not_saved'), true);
-      return false;
-    } finally {
-      this.busy.delete(id);
     }
+    this.go({ on: 'sent', order, ok });
   }
 
   // ── What the user taps ──
@@ -278,18 +233,17 @@ export class ScanScreen {
 
   private async screenAct(act: string, value: string): Promise<void> {
     if (act === 'take') await this.take();
-    else if (act === 'side') {
-      this.turn(rules.pickSide(this.aim, value as Side));
-    } else if (act === 'auto') await this.setAuto(!this.auto);
+    else if (act === 'side') this.go({ on: 'side', side: value as Side });
+    else if (act === 'auto') this.go({ on: 'auto', to: !this.flow.auto });
     else if (act === 'restart') await this.openCamera();
     else if (act === 'light') {
       const on = !this.light;
       this.light = await this.camera.setTorch(on).then(() => on, () => false);
     } else if (act === 'start-reader') await this.loadReader();
-    else if (act === 'use-phone') await this.send({ do: 'use_phone' });
-    else if (act === 'back-cancel') this.turn(rules.endBack(this.aim, true));
+    else if (act === 'use-phone') this.go({ on: 'command', key: 'use-phone', command: { do: 'use_phone' } });
+    else if (act === 'back-cancel') this.go({ on: 'cancel_back' });
     else if (act === 'type-new') this.type('');
-    else if (act === 'type-cancel') this.typing = null;
+    else if (act === 'type-cancel') this.go({ on: 'type', id: null });
     else if (act === 'summary') this.show('summary');
     else if (act === 'more') this.show('camera');
     else if (act === 'filter') this.filter = value as Filter;
@@ -301,89 +255,71 @@ export class ScanScreen {
   private async rowAct(act: string, id: string, row: ScanRow | undefined, data: DOMStringMap): Promise<void> {
     const { host } = this;
     const sure = (): Promise<boolean> => this.ask(host.say('remove.title'), host.say('remove.body'));
-    if (act === 'undo') await this.send({ do: 'remove', id }, id);
+    const send = (command: ScanCommand): void => this.go({ on: 'command', key: id, command });
+    if (act === 'undo') send({ do: 'remove', id });
     else if (act === 'remove') {
-      if (await sure()) await this.send({ do: 'remove', id }, id);
-    } else if (act === 'confirm') await this.send({ do: 'confirm', id, choice: row?.choices?.[0]?.id ?? null }, id);
-    else if (act === 'choose') await this.send({ do: 'confirm', id, choice: data.choice ?? null }, id);
-    else if (act === 'stop') await this.send({ do: 'stop', id, request_id: data.request ?? '' }, id);
-    else if (act === 'again') await this.send({ do: 'try_again', id }, id);
-    else if (act === 'newest') await this.send({ do: 'show_newest', id }, id);
+      if (await sure()) send({ do: 'remove', id });
+    } else if (act === 'confirm') send({ do: 'confirm', id, choice: row?.choices?.[0]?.id ?? null });
+    else if (act === 'choose') send({ do: 'confirm', id, choice: data.choice ?? null });
+    else if (act === 'stop') send({ do: 'stop', id, request_id: data.request ?? '' });
+    else if (act === 'again') send({ do: 'try_again', id });
+    else if (act === 'newest') send({ do: 'show_newest', id });
     else if (act === 'phone' && row) await this.readOnPhone(row);
     else if (act === 'type') this.type(id);
     else if (act === 'compare') host.compare?.(id);
     else if (act === 'back-side') this.startBack(id);
     else if (act === 'drop-local') {
-      if (await sure()) this.setLocals(rules.drop(this.locals, [id]));
-    } else if (act === 'send-local') {
-      const local = rules.toSend(this.locals, id);
-      if (local) await this.sendNew(local.command, local.photo);
-    }
+      if (await sure()) this.go({ on: 'drop', id });
+    } else if (act === 'send-local') this.go({ on: 'again', id });
   }
 
-  private async submit(event: Event): Promise<void> {
+  private submit(event: Event): void {
     event.preventDefault();
     const form = event.target as HTMLFormElement;
     const title = String(new FormData(form).get('title') ?? '').trim();
-    if (!title) return;
-    const { id = '' } = form.dataset;
-    if (!id) {
-      this.typing = null;
-      return this.sendNew({ do: 'add_title', id: this.parts.newId(), title }, '');
+    if (title) {
+      const { id = '' } = form.dataset;
+      this.go({ on: 'title', id, title, newId: id ? '' : this.parts.newId() });
     }
-    if (await this.send({ do: 'set_title', id, title }, id)) this.typing = null;
-    this.render();
-  }
-
-  private async setAuto(on: boolean): Promise<void> {
-    if (this.busy.has('auto')) return;
-    // It counts at once, because the next automatic picture can come in a second.
-    this.wantAuto = on;
-    this.render();
-    if (await this.send({ do: 'auto', on }, 'auto')) this.state = { ...this.state, auto: on };
-    this.wantAuto = null;
-  }
-
-  private get auto(): boolean {
-    return this.wantAuto ?? this.state.auto;
   }
 
   private type(id: string): void {
-    this.typing = id;
-    this.render();
+    this.go({ on: 'type', id });
     const where = id ? [...this.part('list').children].find((li) => (li as HTMLElement).dataset.row === id) : this.part('manual');
     where?.querySelector('input')?.focus();
   }
 
   private startBack(id: string): void {
-    this.turn(rules.startBack(this.aim, id));
-    if (this.view !== 'camera') this.show('camera');
+    const { view } = this.flow;
+    this.go({ on: 'back', id });
+    if (view !== 'camera') this.shown();
   }
 
-  private show(view: 'camera' | 'summary'): void {
-    this.view = view;
-    this.typing = null;
+  private show(view: rules.Flow['view']): void {
+    this.go({ on: 'show', view });
+    this.shown();
+  }
+
+  /** Another part of the screen is there now, so the focus goes to its title. */
+  private shown(): void {
     this.tell('');
-    if (view === 'summary') this.turn(rules.endBack(this.aim, true));
-    this.render();
     this.part('head').querySelector('span')?.focus();
   }
 
   /** A scan that is only on this page is lost when the user leaves. */
   private async mayLeave(): Promise<boolean> {
     const { say } = this.host;
-    const n = rules.lostIfLeft(this.locals, this.taking);
+    const n = this.unsaved;
     return !n || this.ask(say('leave.title'), say('leave.body', { n }));
   }
 
   /** Ask the user. The camera takes nothing behind the question. */
   private async ask(title: string, body: string): Promise<boolean> {
-    this.asking++;
-    this.render();
+    this.go({ on: 'ask' });
     try {
       return await this.host.confirm(title, body);
     } finally {
-      this.asking--;
+      this.go({ on: 'answer' });
     }
   }
 
@@ -399,7 +335,7 @@ export class ScanScreen {
       await before;
       const photos = await Promise.all(row.photos.map(async ({ file, side }) => ({ side, photo: await this.download(file) })));
       const { texts, titles } = await readPhotos((image, options) => this.eye.read(image, options), photos);
-      if (!this.closed) await this.send({ do: 'phone_result', id: row.id, texts, titles }, row.id);
+      this.go({ on: 'command', key: `phone:${row.id}`, command: { do: 'phone_result', id: row.id, texts, titles } });
     } catch {
       this.tell(this.host.say('error.photo'), true);
     } finally {
@@ -441,17 +377,17 @@ export class ScanScreen {
   }
 
   private render(): void {
-    if (this.closed) return;
+    if (this.flow.closed) return;
     const { say } = this.host;
-    const camera = this.view === 'camera';
+    const camera = this.flow.view === 'camera';
     const { reader } = this.state;
-    this.eye.auto = this.auto;
-    this.eye.paused = rules.mustPause({ summary: !camera, typing: this.typing === '', asking: !!this.asking, held: this.held, reader });
-    this.element.dataset.view = this.view;
+    this.eye.auto = this.flow.auto;
+    this.eye.paused = rules.mustPause(this.flow);
+    this.element.dataset.view = this.flow.view;
     this.put('head', `<button type="button" class="hks-x" data-act="${camera ? 'leave' : 'more'}" aria-label="${esc(say('action.back'))}">${ICONS.back}</button><span tabindex="-1">${esc(camera ? this.state.place : say('summary.title'))}</span>`);
     this.put('who', this.readerHtml(reader));
     this.renderCamera();
-    this.put('manual', this.typing === '' ? titleForm(say, '', '') : button(say('action.type_title'), 'type-new', 'text'));
+    this.put('manual', this.flow.typing === '' ? titleForm(say, '', '') : button(say('action.type_title'), 'type-new', 'text'));
     this.put('sum', camera ? '' : summaryHead(this.state, this.filter, say));
     this.put('foot', camera ? `<span>${esc(say('scan.added_count', { n: this.state.added.length }))}</span>${button(say('action.done'), 'summary', 'primary')}` : summaryFoot(say));
     this.part('report').hidden = !this.host.debug;
@@ -482,21 +418,21 @@ export class ScanScreen {
     }
     this.put('over', over);
     this.drawGuide();
-    const row = this.state.rows.find((r) => r.id === this.aim.back?.id);
-    const auto = `<button type="button" role="switch" class="hks-switch" data-act="auto" aria-checked="${this.auto}"><i></i>${esc(say('scan.auto'))}</button>`;
+    const row = this.state.rows.find((r) => r.id === this.flow.aim.back?.id);
+    const auto = `<button type="button" role="switch" class="hks-switch" data-act="auto" aria-checked="${this.flow.auto}"><i></i>${esc(say('scan.auto'))}</button>`;
     const sides: Array<[string, string]> = [['cover', say('scan.cover')], ['spine', say('scan.spine')]];
-    const first = this.aim.back ? button(say('action.cancel'), 'back-cancel', 'text') : choices('side', say('scan.side'), this.aim.side, sides);
+    const first = this.flow.aim.back ? button(say('action.cancel'), 'back-cancel', 'text') : choices('side', say('scan.side'), this.flow.aim.side, sides);
     const take = `<button type="button" class="hks-take" data-act="take" aria-label="${esc(say('action.take'))}"${this.canTake() ? '' : ' aria-disabled="true"'}></button>`;
     const again = this.reading.at === 'stopped' ? button(say('action.start_reader'), 'start-reader') : '';
-    this.put('shot', `<div class="hks-line">${first}${take}${this.aim.back ? '<span></span>' : auto}</div><p>${esc(this.hint(row))}</p>${again}`);
+    this.put('shot', `<div class="hks-line">${first}${take}${this.flow.aim.back ? '<span></span>' : auto}</div><p>${esc(this.hint(row))}</p>${again}`);
   }
 
   private hint(row: ScanRow | undefined): string {
     const { say } = this.host;
     if (this.state.reader.problem) return '';
-    if (this.aim.back) return say('scan.back_hint', { title: row ? rowTitle(say, row) : say('row.new') });
+    if (this.flow.aim.back) return say('scan.back_hint', { title: row ? rowTitle(say, row) : say('row.new') });
     if (this.reading.at !== 'ready') return this.readerHint();
-    const hint = say(this.auto ? 'scan.auto_hint' : 'scan.button_hint');
+    const hint = say(this.flow.auto ? 'scan.auto_hint' : 'scan.button_hint');
     return this.eye.side === 'spine' ? `${hint} ${say('scan.tap_spine')}` : hint;
   }
 
@@ -536,14 +472,14 @@ export class ScanScreen {
   }
 
   private renderList(): void {
-    if (this.closed) return;
+    if (this.flow.closed) return;
     const { say } = this.host;
     const since = (Date.now() - this.since) / 1000;
     const view = (row: ScanRow): RowView => ({
-      say, since, reader: this.state.reader, photo: this.photo(row), typing: this.typing === row.id, phoneBusy: this.phoneBusy.has(row.id),
+      say, since, reader: this.state.reader, photo: this.photo(row), typing: this.flow.typing === row.id, phoneBusy: this.phoneBusy.has(row.id),
     });
     const show = (row: ScanRow, v = view(row)): ListRow => ({ key: row.id, html: rowHtml(row, v), sub: subText(row, v) });
-    const locals = [...this.locals.values()].map(({ command, photo, state }) => {
+    const locals = [...this.flow.locals.values()].map(({ command, photo, state }) => {
       const parent = this.state.rows.find((r) => r.id === command.id);
       const title = command.do === 'add_photo'
         ? say('row.back_of', { title: parent ? rowTitle(say, parent) : say('row.new') })
@@ -551,7 +487,7 @@ export class ScanScreen {
       const row = { ...EMPTY_ROW, id: rules.localId(command), fields: { title } };
       return show(row, { ...view(row), photo, local: state });
     });
-    if (this.view === 'camera') {
+    if (this.flow.view === 'camera') {
       this.list.show(rules.newestFirst(this.state.rows.map((r) => show(r)), locals));
       return;
     }
