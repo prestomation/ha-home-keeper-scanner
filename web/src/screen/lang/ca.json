@@ -28,6 +28,7 @@
   "again.body_phone.one": "Aquest telèfon llegeix les fotos de {n} element. Compares el resultat abans que canviï l’element.",
   "again.body_phone.other": "Aquest telèfon llegeix les fotos de {n} elements. Compares cada resultat abans que canviï un element.",
   "again.title": "Vols tornar a llegir aquests elements?",
+  "back.gone": "Aquest element ja no és a la llista i no se’n desa cap foto del darrere.",
   "camera.busy": "Una altra aplicació fa servir la càmera. Tanca-la i torna-ho a provar.",
   "camera.denied": "Sense accés a la càmera. Permet la càmera al navegador o escriu el títol.",
   "camera.insecure": "La càmera necessita HTTPS. Obre Home Assistant amb una adreça HTTPS o escriu el títol.",

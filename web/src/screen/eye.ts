@@ -108,7 +108,7 @@ export class Eye {
       this.events.seen(look.seen);
       if (!this.auto || !this.gate.push(look.titles, Date.now())) return;
       const shot = await this.shot(still, look);
-      if (turn !== this.turn || this.blind) return this.gate.forget(look.titles);
+      if (turn !== this.turn || this.blind || !this.auto) return this.gate.forget(look.titles);
       this.last = { titles: look.titles, at: Date.now() };
       this.events.shot(shot);
     } finally {
@@ -124,10 +124,12 @@ export class Eye {
     const now = Date.now();
     this.taking = true;
     this.turn++;
+    // The user can go to another side or place before the picture is ready.
+    const aim = { side: this.now, point: this.point };
     let still: ImageBitmap | undefined;
     try {
       still = await this.still(video);
-      const look = (await this.look(still)) ?? { side: this.now, cut: this.guide(still.width, still.height), text: '', titles: [], seen: NOTHING };
+      const look = (await this.look(still, aim)) ?? { side: aim.side, cut: this.guide(still.width, still.height, aim), text: '', titles: [], seen: NOTHING };
       if (look.side !== 'back') {
         if (look.titles.length && this.last && now - this.last.at < SAME_TAP_MS && sameTexts(look.titles, this.last.titles)) return null;
         if (look.titles[0]) this.gate.accept(look.titles, Date.now());
@@ -161,8 +163,8 @@ export class Eye {
   }
 
   /** The part that a picture with no text shows, in a picture of this size. */
-  guide(width: number, height: number): Cut {
-    return guideFrame(width, height, this.now, this.now === 'spine' ? this.point.x * width : undefined);
+  guide(width: number, height: number, { side, point } = { side: this.now, point: this.point }): Cut {
+    return guideFrame(width, height, side, side === 'spine' ? point.x * width : undefined);
   }
 
   close(): void {
@@ -186,14 +188,14 @@ export class Eye {
   }
 
   /** Read the item that the user means. It is null if there is no reader. */
-  private async look(still: ImageBitmap): Promise<Look | null> {
+  private async look(still: ImageBitmap, aim = { side: this.now, point: this.point }): Promise<Look | null> {
     if (!this.reader) return null;
-    const side = this.now;
+    const { side, point } = aim;
     const spine = side === 'spine';
     const { width, height } = still;
-    const guide = this.guide(width, height);
+    const guide = this.guide(width, height, aim);
     const image = await cutOut(still, spine ? { x: 0, y: 0, w: width, h: height } : guide);
-    const options = { size: SIZE[side], ...(spine && { focus: this.point }) };
+    const options = { size: SIZE[side], ...(spine && { focus: point }) };
     const result = await this.read(image, options).catch(() => null);
     if (!result) return null;
     const titles = titleCandidates(result.lines).map((c) => c.text);

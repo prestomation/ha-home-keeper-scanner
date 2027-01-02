@@ -25,12 +25,14 @@ const LANGUAGES: Record<string, () => Promise<Table>> = {
   'zh-Hans': () => load(import('./lang/zh-Hans.json')),
 };
 
+/** The languages that have a file. */
+export const LANGUAGE_TAGS: readonly string[] = ['en', ...Object.keys(LANGUAGES)];
+
 /** The tag that we have for a language of Home Assistant: "pt-PT" gives "pt-BR". */
 export function languageTag(language: string): string {
   const wanted = language.toLowerCase().replace('_', '-');
-  const tags = ['en', ...Object.keys(LANGUAGES)];
   const base = (tag: string): string => tag.toLowerCase().split('-')[0];
-  return tags.find((t) => t.toLowerCase() === wanted) ?? tags.find((t) => base(t) === base(wanted)) ?? 'en';
+  return LANGUAGE_TAGS.find((t) => t.toLowerCase() === wanted) ?? LANGUAGE_TAGS.find((t) => base(t) === base(wanted)) ?? 'en';
 }
 
 /** A function for the texts. A key that the table does not have is in English. */

@@ -31,6 +31,7 @@
   "again.body_phone.one": "Tento telefon přečte fotky {n} položky. Výsledek porovnáte, než položku změní.",
   "again.body_phone.other": "Tento telefon přečte fotky {n} položek. Každý výsledek porovnáte, než změní položku.",
   "again.title": "Přečíst tyto položky znovu?",
+  "back.gone": "Tato položka už v seznamu není, fotka zadní strany se proto neuloží.",
   "camera.busy": "Kameru používá jiná aplikace. Zavřete ji a zkuste to znovu.",
   "camera.denied": "Bez přístupu ke kameře. Povolte kameru v prohlížeči nebo napište název.",
   "camera.insecure": "Kamera vyžaduje HTTPS. Otevřete Home Assistant přes adresu HTTPS nebo napište název.",

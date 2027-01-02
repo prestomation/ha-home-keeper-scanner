@@ -34,6 +34,7 @@
   "again.body_phone.one": "Ten telefon odczyta zdjęcia {n} pozycji. Porównasz wynik, zanim zmieni pozycję.",
   "again.body_phone.other": "Ten telefon odczyta zdjęcia {n} pozycji. Każdy wynik porównasz, zanim zmieni pozycję.",
   "again.title": "Odczytać te pozycje ponownie?",
+  "back.gone": "Tej pozycji nie ma już na liście, więc zdjęcie tyłu nie zostanie zachowane.",
   "camera.busy": "Inna aplikacja używa aparatu. Zamknij ją i spróbuj ponownie.",
   "camera.denied": "Brak dostępu do aparatu. Zezwól na aparat w przeglądarce lub wpisz tytuł.",
   "camera.insecure": "Aparat wymaga HTTPS. Otwórz Home Assistant pod adresem HTTPS lub wpisz tytuł.",

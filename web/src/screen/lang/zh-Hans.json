@@ -25,6 +25,7 @@
   "again.body_ai.other": "这会向 {name} 发送 {n} 个请求。每个结果在更改项目前都会先让你比较。",
   "again.body_phone.other": "此手机将识别 {n} 个项目的照片。每个结果在更改项目前都会先让你比较。",
   "again.title": "重新识别这些项目？",
+  "back.gone": "此项目已不在列表中，因此不会保留背面照片。",
   "camera.busy": "另一个应用正在使用摄像头。请关闭它后重试。",
   "camera.denied": "无法使用摄像头。请在浏览器中允许摄像头，或输入标题。",
   "camera.insecure": "摄像头需要 HTTPS。请用 HTTPS 地址打开 Home Assistant，或输入标题。",

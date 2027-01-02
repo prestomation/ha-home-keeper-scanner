@@ -1,24 +1,15 @@
 // The list of scanned items: the HTML for each state. Pure functions.
 
 import { ICONS, aboutText, button, esc, timeText } from './html';
-import type { Say, ScanReader, ScanRow } from './types';
+import { SURE, rowActs, type RowAct, type RowFacts } from './rules';
+import type { Say, ScanRow } from './types';
 
-/** Below this certainty, the screen says "Not sure". */
-export const SURE = 0.7;
-
-export interface RowView {
+export interface RowView extends RowFacts {
   say: Say;
-  reader: ScanReader;
   /** The address of the small photo, if it is there. */
   photo?: string;
-  /** Seconds since the state came from the companion. */
-  since: number;
   /** The user types the title of this row. */
   typing?: boolean;
-  /** The phone reads the photos of this row now. */
-  phoneBusy?: boolean;
-  /** The row is not in the companion yet, or could not be saved. */
-  local?: 'saving' | 'unsaved' | 'changed';
 }
 
 const text = (value: unknown): string => (value === null || value === undefined ? '' : String(value));
@@ -66,24 +57,21 @@ function tag(row: ScanRow, v: RowView): string {
   return `<span class="hks-tag ${look}">${esc(v.say(`row.${key}`))}</span>`;
 }
 
+/** The text and the look of each button. A row that the user can add has "Change" and not "Type title". */
 function actions(row: ScanRow, v: RowView): string {
-  const { say } = v;
-  const act = (key: string, name: string, look: 'primary' | 'tonal' | 'text' = 'text', data = {}): string =>
-    button(say(`action.${key}`), name, look, { id: row.id, ...data });
-  if (v.local === 'saving' || v.phoneBusy) return '';
-  // With a problem of the AI, nothing goes out before the user chooses the phone.
-  if (v.local) return act('remove', 'drop-local') + (v.reader.problem ? '' : act('try_again', 'send-local', 'tonal'));
-  const phone = row.photos.length ? act('read_on_phone', 'phone') : '';
-  const back = v.reader.ai && v.reader.pictures && !row.photos.some((p) => p.side === 'back') ? act('add_back', 'back-side') : '';
-  if (row.state === 'waiting') return row.hold - v.since > 0 ? back + act('remove', 'undo', 'tonal') : back + phone;
-  if (row.state === 'reading') return phone + act('stop', 'stop', 'text', { request: row.request_id ?? '' });
-  const type = act('type_title', 'type');
-  if (row.state === 'failed') return `${phone}${back}${type}${v.reader.ai ? act('try_again', 'again', 'tonal') : ''}`;
-  const newest = row.later > 0 ? act('show_newest', 'newest', 'tonal') : '';
-  // The phone has read it, or the AI gave an error. The user can ask the AI with a tap.
-  const ask = v.reader.ai && !row.item_id && (row.note || row.by === 'phone') ? act('read_with_ai', 'again') : '';
-  const more = isUnsure(row) && !row.item_id ? back : '';
-  return `${newest}${more}${ask}${row.item_id ? act('compare', 'compare', 'primary') : act('change', 'type') + act('confirm', 'confirm', 'primary')}`;
+  const acts = rowActs(row, v);
+  const ready = row.state === 'ready';
+  const looks: Record<Exclude<RowAct, 'remove'>, [string, ('primary' | 'tonal')?]> = {
+    'drop-local': ['action.remove'], 'send-local': ['action.try_again', 'tonal'], phone: ['action.read_on_phone'], 'back-side': ['action.add_back'],
+    undo: ['action.remove', 'tonal'], stop: ['action.stop'], type: [ready ? 'action.change' : 'action.type_title'],
+    again: ready ? ['action.read_with_ai'] : ['action.try_again', 'tonal'], newest: ['action.show_newest', 'tonal'],
+    compare: ['action.compare', 'primary'], confirm: ['action.confirm', 'primary'],
+  };
+  return acts.map((act) => {
+    if (act === 'remove') return '';
+    const [key, look = 'text'] = looks[act];
+    return button(v.say(key), act, look, { id: row.id, ...(act === 'stop' && { request: row.request_id ?? '' }) });
+  }).join('');
 }
 
 /** The other possible items. 1 tap takes one of them. */
@@ -106,7 +94,7 @@ export function rowHtml(row: ScanRow, v: RowView): string {
   const title = rowTitle(say, row);
   const image = v.photo ? `<img src="${esc(v.photo)}" alt="">` : '<span class="hks-blank" aria-hidden="true"></span>';
   const home = row.state === 'ready' && row.other_home ? `<p class="hks-home">${esc(say('row.other_home', { name: row.other_home }))}</p>` : '';
-  const remove = v.local || row.hold - v.since > 0 ? '' : `<button type="button" class="hks-x" data-act="remove" data-id="${esc(row.id)}" aria-label="${esc(`${say('action.remove')}: ${title}`)}">${ICONS.remove}</button>`;
+  const remove = !rowActs(row, v).includes('remove') ? '' : `<button type="button" class="hks-x" data-act="remove" data-id="${esc(row.id)}" aria-label="${esc(`${say('action.remove')}: ${title}`)}">${ICONS.remove}</button>`;
   const body = v.typing ? titleForm(say, row.id, text(row.choices?.[0]?.title ?? row.fields.title)) : `${others(row, say)}<div class="hks-acts">${actions(row, v)}</div>`;
   return `<li class="hks-row ${row.state}" data-row="${esc(row.id)}" tabindex="-1">${image}<div class="hks-main"><b>${esc(title)}</b><small data-sub></small>${tag(row, v)}</div>${remove}${home}${body}</li>`;
 }
