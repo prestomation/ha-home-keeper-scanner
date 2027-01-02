@@ -268,6 +268,11 @@ describe('a scan', () => {
         const { command } = order;
         if (order.key) expect(this.onTheWay.filter((o) => o.key === order.key), 'a second command for 1 row').toEqual([]);
         if (command.do === 'confirm') expect(event.on).toBe('command');
+        // The row that the user saw counts. A late copy of a deleted scan can make it again.
+        if (command.do === 'try_again' || command.do === 'phone_result' || command.do === 'confirm') {
+          const row = this.seen.rows.get(command.id);
+          if (row?.state === 'waiting') expect(this.now, `${command.do} in the 5 seconds`).toBeGreaterThanOrEqual(row.hold);
+        }
         if (command.do === 'wait_for_back') this.waits[command.on ? 'add' : 'delete'](command.id);
         this.onTheWay.push(order);
       }
@@ -299,6 +304,8 @@ describe('a scan', () => {
       if (event.on === 'auto' && !this.onTheWay.some((o) => o.key === 'auto')) this.switchedTo = event.to;
       if (event.on === 'update') {
         for (const id of event.rows) this.open.delete(id);
+        // A wait ends with its row. If a late copy makes the row again, the 60 seconds end it.
+        for (const id of this.waits) if (!event.rows.includes(id)) this.waits.delete(id);
         if (this.field && !event.rows.includes(this.field)) this.field = null;
       }
       if (event.on === 'sent' && event.ok) {
@@ -346,9 +353,6 @@ describe('a scan', () => {
         this.saved.add(command.photo_id);
         row?.photos.push({ file: command.photo_id, side: 'back' });
         if (this.flow.aim.back?.id !== command.id) this.waits.delete(command.id);
-      }
-      if (command.do === 'try_again' || command.do === 'phone_result' || command.do === 'confirm') {
-        expect(this.now, `${command.do} in the 5 seconds`).toBeGreaterThanOrEqual(row?.hold ?? 0);
       }
       if (command.do === 'remove' || command.do === 'confirm') this.rows.delete(command.id);
       if (!row) return;
