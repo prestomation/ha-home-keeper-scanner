@@ -28,7 +28,7 @@
   "again.body_phone.one": "Ce téléphone lit les photos de {n} élément. Vous comparez le résultat avant qu’il modifie l’élément.",
   "again.body_phone.other": "Ce téléphone lit les photos de {n} éléments. Vous comparez chaque résultat avant qu’il modifie un élément.",
   "again.title": "Relire ces éléments ?",
-  "back.gone": "Cet article n’est plus dans la liste. Aucune photo de l’arrière n’est conservée.",
+  "back.gone": "Cet élément n’est plus dans la liste. Aucune photo de l’arrière n’est conservée.",
   "camera.busy": "Une autre application utilise la caméra. Fermez-la et réessayez.",
   "camera.denied": "Pas d’accès à la caméra. Autorisez la caméra dans le navigateur ou saisissez le titre.",
   "camera.insecure": "La caméra nécessite HTTPS. Ouvrez Home Assistant avec une adresse HTTPS ou saisissez le titre.",

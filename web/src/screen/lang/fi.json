@@ -28,7 +28,7 @@
   "again.body_phone.one": "Tämä puhelin lukee {n} kohteen kuvat. Vertaat tulosta ennen kuin se muuttaa kohdetta.",
   "again.body_phone.other": "Tämä puhelin lukee {n} kohteen kuvat. Vertaat jokaista tulosta ennen kuin se muuttaa kohdetta.",
   "again.title": "Luetaanko nämä kohteet uudelleen?",
-  "back.gone": "Kohde ei ole enää luettelossa, joten takapuolen kuvaa ei tallenneta.",
+  "back.gone": "Kohde ei ole enää listalla, joten takapuolen kuvaa ei tallenneta.",
   "camera.busy": "Toinen sovellus käyttää kameraa. Sulje se ja yritä uudelleen.",
   "camera.denied": "Ei pääsyä kameraan. Salli kamera selaimessa tai kirjoita nimi.",
   "camera.insecure": "Kamera vaatii HTTPS-yhteyden. Avaa Home Assistant HTTPS-osoitteella tai kirjoita nimi.",
