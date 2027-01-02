@@ -159,7 +159,8 @@ def _settle(row: Row, note: str) -> Row:
     The reading that the user saw before stays. Else the phone goes before an AI.
     """
     if not row.readings:
-        return replace(row, state=FAILED, shown=-1, note=note)
+        # The screen must always say why there is no result.
+        return replace(row, state=FAILED, shown=-1, note=note or "scan_no_title")
     own = [i for i, r in enumerate(row.readings) if r.by == BY_PHONE]
     last = own[-1] if own else len(row.readings) - 1
     shown = row.shown if row.shown >= 0 else last

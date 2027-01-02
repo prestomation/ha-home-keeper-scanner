@@ -346,6 +346,11 @@ class Scans(RuleBasedStateMachine):
             assert [a for a in found if a in answers] == answers
 
     @invariant()
+    def a_row_with_no_result_says_why(self) -> None:
+        for row in getattr(self, "queue", q.Queue()).rows:
+            assert row.state != q.FAILED or row.note
+
+    @invariant()
     def a_typed_title_stays(self) -> None:
         for row in getattr(self, "queue", q.Queue()).rows:
             if row.id in self.typed and row.reading is not None:

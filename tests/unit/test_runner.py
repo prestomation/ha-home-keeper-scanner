@@ -531,6 +531,33 @@ def test_a_setting_that_is_not_saved_changes_nothing() -> None:
     run(body)
 
 
+def test_2_taps_on_the_phone_and_1_of_them_fails() -> None:
+    """The first tap ends while the second one still saves."""
+
+    async def body() -> None:
+        home = Home()
+        go = asyncio.Event()
+
+        async def bad() -> None:
+            raise OSError("no space")
+
+        second = asyncio.ensure_future(home.runner.phone_only(go.wait))  # type: ignore[arg-type]
+        await settle()
+        with pytest.raises(OSError, match="no space"):
+            await home.runner.phone_only(bad)
+        await home.add("a")
+        await settle()
+        assert home.asked == []
+        go.set()
+        await second
+        # Now no tap is open, so the setting decides.
+        await home.add("b")
+        await settle()
+        assert home.asked == ["b"]
+
+    run(body)
+
+
 def test_a_stored_row_does_not_go_out_if_the_setting_is_the_phone() -> None:
     async def body() -> None:
         home = Home(q.add(q.Queue(), row("a")))

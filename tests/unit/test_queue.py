@@ -230,7 +230,7 @@ def test_a_photo_for_a_row_that_waits_has_its_own_reader() -> None:
     assert (got.state, got.reader) == (q.WAITING, other)
     bare = filled(row(texts={}))
     got = q.find(q.add_photo(bare, "a", BACK, "", TEXT, 2, "u"), "a")
-    assert (got.state, got.note) == (q.FAILED, "")
+    assert (got.state, got.note) == (q.FAILED, "scan_no_title")
 
 
 def test_an_answer_during_the_save_of_a_confirm() -> None:
@@ -288,7 +288,7 @@ def test_read_again_of_a_row_that_waits_takes_the_new_photos_and_reader() -> Non
     assert got.changed == 9
     phone_row = row("b", item_id="i1", reader=ON_PHONE, changed=9.0)
     got = q.find(q.read_again(queue, phone_row)[0], "a")
-    assert (got.state, got.note, got.changed) == (q.FAILED, "", 9)
+    assert (got.state, got.note, got.changed) == (q.FAILED, "scan_no_title", 9)
 
 
 def test_an_old_row_that_is_read_again_does_not_expire() -> None:
