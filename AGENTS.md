@@ -5,7 +5,8 @@ part, `web/src/` is the browser part. A companion has a copy of both at a fixed 
 
 Read [docs/design/core.md](docs/design/core.md) before you change a rule,
 [docs/design/engine.md](docs/design/engine.md) before you change the camera or the AI call,
-[docs/design/screens.md](docs/design/screens.md) before you change a screen, and
+[docs/design/screens.md](docs/design/screens.md) before you change a screen,
+[docs/design/test-page.md](docs/design/test-page.md) before you change the phone test, and
 [docs/design/copies.md](docs/design/copies.md) before you change a file name or `tools/kit.py`.
 
 ## Hard gates
@@ -35,7 +36,7 @@ Read [docs/design/core.md](docs/design/core.md) before you change a rule,
 ```sh
 pip install -r requirements-test.txt && npm ci
 ruff check . && ruff format --check . && pytest
-npm run typecheck && npm test && npm run e2e
+npm run typecheck && npm test && npm run e2e && npm run demo
 mutmut run && mutmut results --all=1 | python tools/mutation_gate.py
 npm run mutation
 ```

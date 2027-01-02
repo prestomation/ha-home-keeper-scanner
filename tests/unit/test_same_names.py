@@ -68,6 +68,12 @@ def test_a_typed_title_has_the_same_limit() -> None:
     assert int(limit) == extract.MAX_TITLE
 
 
+def test_the_test_page_waits_as_long_as_the_queue() -> None:
+    page = (ROOT / "web/demo/companion.ts").read_text()
+    found = dict(re.findall(r"const (HOLD|BACK)_SECONDS = (\d+);", page))
+    assert found == {"HOLD": str(q.HOLD_SECONDS), "BACK": str(q.BACK_SECONDS)}
+
+
 def test_the_sides_and_the_sizes_of_the_photos_are_the_same() -> None:
     eye = (SCREEN / "eye.ts").read_text()
     (sizes,) = re.findall(r"const SIZE: Record<Side, number> = {(.*?)}", eye)
