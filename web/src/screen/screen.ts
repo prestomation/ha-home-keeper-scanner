@@ -11,18 +11,9 @@ import { Eye, readPhotos, type Seen, type Shot, type TextReader } from './eye';
 import { ICONS, button, choices, esc } from './html';
 import { RowList, focused, sameControl, type ListRow } from './list';
 import { rowHtml, rowTitle, subText, titleForm, type RowView } from './rows';
+import * as rules from './rules';
 import { addedHtml, summaryFoot, summaryHead, summaryOf, type Filter } from './summary';
 import type { ScanCommand, ScanHost, ScanReader, ScanRow, ScanState } from './types';
-
-type NewScan = Extract<ScanCommand, { do: 'add' | 'add_title' | 'add_photo' }>;
-
-/** A scan that the companion does not have yet. */
-interface Local {
-  command: NewScan;
-  photo: string;
-  /** `changed` is a picture for a reader that the user did not see. */
-  state: 'saving' | 'unsaved' | 'changed';
-}
 
 export interface ScanParts {
   startReader(): Promise<TextReader>;
@@ -42,8 +33,6 @@ const PARTS: ScanParts = {
   newId,
 };
 
-/** The key of a scan in the list, which is not the row if it is a photo of the back. */
-const localId = (command: NewScan): string => (command.do === 'add_photo' ? `back:${command.photo_id}` : command.id);
 const readerKey = ({ ai, name, pictures, problem }: ScanReader): string => JSON.stringify([ai, name, pictures, problem]);
 
 const SHELL = `<div class="hks-head"></div>
@@ -69,14 +58,12 @@ export class ScanScreen {
   private view: 'camera' | 'summary' = 'camera';
   private filter: Filter = 'all';
   private cameraResult: StartResult | 'opening' = 'opening';
-  private reading: 'loading' | 'ready' | 'stopped' | 'none' = 'loading';
-  /** The reader started again by itself. After that, the user starts it. */
-  private startedAgain = false;
+  private reading: rules.ReaderState = { at: 'off', again: false };
   /** What the user wants, while the companion saves it. */
   private wantAuto: boolean | null = null;
   private failedPhotos = new Set<string>();
   private error = false;
-  private readonly locals = new Map<string, Local>();
+  private locals: rules.Locals = new Map();
   /** The address of each stored photo. It is empty while it loads. */
   private readonly photos = new Map<string, string>();
   /** The rows with an open command. A second tap does nothing. */
@@ -85,9 +72,11 @@ export class ScanScreen {
   /** The phone reads 1 row at a time. */
   private phoneLine: Promise<void> = Promise.resolve();
   private typing: string | null = null;
-  /** The row whose back the next picture shows, and the side to go back to. */
-  private back: { id: string; side: Side } | null = null;
+  private aim: rules.Aim;
   private taking = false;
+  /** The questions that are open, and if the companion shows something else. */
+  private asking = 0;
+  private held = false;
   private light = false;
   private clock: ReturnType<typeof setInterval> | undefined;
   private closed = false;
@@ -106,6 +95,8 @@ export class ScanScreen {
       seen: (seen) => this.showSeen(seen),
       lost: () => this.readerLost(),
     });
+    this.eye.visible = () => this.element.isConnected && (this.part('cam').checkVisibility?.() ?? true);
+    this.aim = { side: this.eye.side, back: null };
     this.camera = new Camera((video) => this.eye.frame(video), 180, () => this.render());
     this.part('video').append(this.camera.video);
     this.element.addEventListener('click', (event) => void this.click(event));
@@ -126,8 +117,15 @@ export class ScanScreen {
     this.since = Date.now();
     for (const file of this.failedPhotos) this.photos.delete(file);
     this.failedPhotos.clear();
-    for (const row of state.rows) this.dropLocal(row.id);
-    if (this.back && !state.rows.some((r) => r.id === this.back?.id)) this.endBack(false);
+    this.setLocals(rules.drop(this.locals, state.rows.map((row) => row.id)));
+    const { back } = this.aim;
+    if (back && !state.rows.some((r) => r.id === back.id)) this.turn(rules.endBack(this.aim, false));
+    this.render();
+  }
+
+  /** The companion shows something in front of the scan, so the camera takes nothing. */
+  pause(on: boolean): void {
+    this.held = on;
     this.render();
   }
 
@@ -136,7 +134,7 @@ export class ScanScreen {
     clearInterval(this.clock);
     this.camera.stop();
     this.eye.close();
-    for (const id of [...this.locals.keys()]) this.dropLocal(id);
+    this.setLocals(new Map());
     this.element.remove();
   }
 
@@ -152,51 +150,46 @@ export class ScanScreen {
   }
 
   private readerLost(): void {
-    if (this.closed) return;
-    this.reading = 'stopped';
-    if (!this.startedAgain) {
-      this.startedAgain = true;
-      void this.loadReader();
-    }
-    this.render();
+    if (!this.closed) void this.runReader(rules.readerLost(this.reading));
   }
 
-  private async loadReader(): Promise<void> {
-    if (!this.parts.canRead()) {
-      this.reading = 'none';
-      return this.render();
-    }
-    this.reading = 'loading';
+  private loadReader(): Promise<void> {
+    return this.runReader(rules.startReader(this.reading, this.parts.canRead()));
+  }
+
+  private async runReader({ reader: next, start }: rules.ReaderTurn): Promise<void> {
+    this.reading = next;
+    this.render();
+    if (!start) return;
     try {
       const reader = await this.parts.startReader();
       if (this.closed) return reader.close();
       this.eye.reader = reader;
-      this.reading = 'ready';
+      this.reading = rules.readerStarted(this.reading, true);
     } catch {
-      this.reading = 'stopped';
+      this.reading = rules.readerStarted(this.reading, false);
     }
     this.render();
   }
 
   /** True if a picture can be used now. */
   private canTake(): boolean {
-    const { reader } = this.state;
-    return this.cameraResult === 'ok' && !this.camera.stalled() && !this.taking && !reader.problem
-      && (this.reading !== 'loading' || (reader.ai && reader.pictures));
+    const camera = this.cameraResult === 'ok' && !this.camera.stalled();
+    return rules.canTake({ camera, taking: this.taking, reader: this.state.reader, text: this.reading.at });
   }
 
   private async take(): Promise<void> {
     if (!this.canTake()) return;
     this.taking = true;
     this.render();
-    const { back } = this;
+    const { back } = this.aim;
     const before = readerKey(this.state.reader);
     try {
       const shot = await this.eye.take(this.camera.video);
       if (this.closed || !shot) return;
       const changed = readerKey(this.state.reader) !== before;
       if (!back) void this.add(shot, false, changed);
-      else if (this.back === back) this.addBack(back.id, shot, changed);
+      else if (this.aim.back === back) this.addBack(back.id, shot, changed);
     } catch {
       this.tell(this.host.say('camera.stopped'));
     } finally {
@@ -208,41 +201,39 @@ export class ScanScreen {
   private async add({ side, photo, text, titles }: Shot, auto: boolean, changed = false): Promise<void> {
     const { say } = this.host;
     const id = this.parts.newId();
-    this.tell(say('scan.taken', { title: titles[0] ?? say('row.new') }));
+    this.tell(say(changed ? 'row.reader_changed' : 'scan.taken', { title: titles[0] ?? say('row.new') }));
     await this.sendNew({ do: 'add', id, auto, side, photo, text, titles }, URL.createObjectURL(photo), changed);
   }
 
   /** The photo stays in the list until the companion has it. */
   private addBack(id: string, { photo, text, titles }: Shot, changed: boolean): void {
     void this.sendNew({ do: 'add_photo', id, photo_id: this.parts.newId(), side: 'back', photo, text, titles }, URL.createObjectURL(photo), changed);
-    this.endBack(false);
+    this.turn(rules.endBack(this.aim, false));
   }
 
-  private endBack(tell = true): void {
-    const { back } = this;
-    this.back = null;
-    if (!back) return;
-    this.eye.side = back.side;
-    if (tell) void this.send({ do: 'wait_for_back', id: back.id, on: false });
+  /** Look at the side of `aim`, and tell the companion. */
+  private turn({ aim, send }: rules.Turn): void {
+    if (aim === this.aim) return;
+    this.aim = aim;
+    this.eye.side = aim.side;
+    for (const command of send) void this.send(command);
   }
 
-  private async sendNew(command: NewScan, photo: string, changed = false): Promise<void> {
-    const id = localId(command);
-    this.locals.set(id, { command, photo, state: changed ? 'changed' : 'saving' });
+  private async sendNew(command: rules.NewScan, photo: string, changed = false): Promise<void> {
+    const id = rules.localId(command);
+    this.setLocals(rules.keep(this.locals, command, photo, changed ? 'changed' : 'saving'));
     this.render();
     if (changed) return;
     // It has its own key, because the row can already have buttons before this ends.
-    const saved = await this.send(command, `new:${id}`);
-    const local = this.locals.get(id);
-    if (saved || !local) this.dropLocal(id);
-    else local.state = 'unsaved';
+    const ok = await this.send(command, `new:${id}`);
+    this.setLocals(rules.sent(this.locals, id, ok));
     this.render();
   }
 
-  private dropLocal(id: string): void {
-    const photo = this.locals.get(id)?.photo;
-    if (photo) URL.revokeObjectURL(photo);
-    this.locals.delete(id);
+  /** Free the pictures of the scans that are gone. */
+  private setLocals(next: rules.Locals): void {
+    for (const [id, { photo }] of this.locals) if (photo && !next.has(id)) URL.revokeObjectURL(photo);
+    this.locals = next;
   }
 
   /** True if the companion did it. A second command for the same row waits for a new tap. */
@@ -288,8 +279,7 @@ export class ScanScreen {
   private async screenAct(act: string, value: string): Promise<void> {
     if (act === 'take') await this.take();
     else if (act === 'side') {
-      this.endBack();
-      this.eye.side = value as Side;
+      this.turn(rules.pickSide(this.aim, value as Side));
     } else if (act === 'auto') await this.setAuto(!this.auto);
     else if (act === 'restart') await this.openCamera();
     else if (act === 'light') {
@@ -297,7 +287,7 @@ export class ScanScreen {
       this.light = await this.camera.setTorch(on).then(() => on, () => false);
     } else if (act === 'start-reader') await this.loadReader();
     else if (act === 'use-phone') await this.send({ do: 'use_phone' });
-    else if (act === 'back-cancel') this.endBack();
+    else if (act === 'back-cancel') this.turn(rules.endBack(this.aim, true));
     else if (act === 'type-new') this.type('');
     else if (act === 'type-cancel') this.typing = null;
     else if (act === 'summary') this.show('summary');
@@ -310,9 +300,10 @@ export class ScanScreen {
 
   private async rowAct(act: string, id: string, row: ScanRow | undefined, data: DOMStringMap): Promise<void> {
     const { host } = this;
+    const sure = (): Promise<boolean> => this.ask(host.say('remove.title'), host.say('remove.body'));
     if (act === 'undo') await this.send({ do: 'remove', id }, id);
     else if (act === 'remove') {
-      if (await host.confirm(host.say('remove.title'), host.say('remove.body'))) await this.send({ do: 'remove', id }, id);
+      if (await sure()) await this.send({ do: 'remove', id }, id);
     } else if (act === 'confirm') await this.send({ do: 'confirm', id, choice: row?.choices?.[0]?.id ?? null }, id);
     else if (act === 'choose') await this.send({ do: 'confirm', id, choice: data.choice ?? null }, id);
     else if (act === 'stop') await this.send({ do: 'stop', id, request_id: data.request ?? '' }, id);
@@ -323,9 +314,9 @@ export class ScanScreen {
     else if (act === 'compare') host.compare?.(id);
     else if (act === 'back-side') this.startBack(id);
     else if (act === 'drop-local') {
-      if (await host.confirm(host.say('remove.title'), host.say('remove.body'))) this.dropLocal(id);
+      if (await sure()) this.setLocals(rules.drop(this.locals, [id]));
     } else if (act === 'send-local') {
-      const local = this.locals.get(id);
+      const local = rules.toSend(this.locals, id);
       if (local) await this.sendNew(local.command, local.photo);
     }
   }
@@ -365,10 +356,7 @@ export class ScanScreen {
   }
 
   private startBack(id: string): void {
-    this.endBack();
-    this.back = { id, side: this.eye.side };
-    this.eye.side = 'back';
-    void this.send({ do: 'wait_for_back', id, on: true });
+    this.turn(rules.startBack(this.aim, id));
     if (this.view !== 'camera') this.show('camera');
   }
 
@@ -376,15 +364,27 @@ export class ScanScreen {
     this.view = view;
     this.typing = null;
     this.tell('');
-    if (view === 'summary') this.endBack();
+    if (view === 'summary') this.turn(rules.endBack(this.aim, true));
     this.render();
     this.part('head').querySelector('span')?.focus();
   }
 
   /** A scan that is only on this page is lost when the user leaves. */
   private async mayLeave(): Promise<boolean> {
-    const { say, confirm } = this.host;
-    return !this.locals.size || confirm.call(this.host, say('leave.title'), say('leave.body', { n: this.locals.size }));
+    const { say } = this.host;
+    const n = rules.lostIfLeft(this.locals, this.taking);
+    return !n || this.ask(say('leave.title'), say('leave.body', { n }));
+  }
+
+  /** Ask the user. The camera takes nothing behind the question. */
+  private async ask(title: string, body: string): Promise<boolean> {
+    this.asking++;
+    this.render();
+    try {
+      return await this.host.confirm(title, body);
+    } finally {
+      this.asking--;
+    }
   }
 
   private async readOnPhone(row: ScanRow): Promise<void> {
@@ -446,7 +446,7 @@ export class ScanScreen {
     const camera = this.view === 'camera';
     const { reader } = this.state;
     this.eye.auto = this.auto;
-    this.eye.paused = !camera || !!reader.problem || this.typing === '';
+    this.eye.paused = rules.mustPause({ summary: !camera, typing: this.typing === '', asking: !!this.asking, held: this.held, reader });
     this.element.dataset.view = this.view;
     this.put('head', `<button type="button" class="hks-x" data-act="${camera ? 'leave' : 'more'}" aria-label="${esc(say('action.back'))}">${ICONS.back}</button><span tabindex="-1">${esc(camera ? this.state.place : say('summary.title'))}</span>`);
     this.put('who', this.readerHtml(reader));
@@ -482,26 +482,26 @@ export class ScanScreen {
     }
     this.put('over', over);
     this.drawGuide();
-    const row = this.state.rows.find((r) => r.id === this.back?.id);
+    const row = this.state.rows.find((r) => r.id === this.aim.back?.id);
     const auto = `<button type="button" role="switch" class="hks-switch" data-act="auto" aria-checked="${this.auto}"><i></i>${esc(say('scan.auto'))}</button>`;
     const sides: Array<[string, string]> = [['cover', say('scan.cover')], ['spine', say('scan.spine')]];
-    const first = this.back ? button(say('action.cancel'), 'back-cancel', 'text') : choices('side', say('scan.side'), this.eye.side, sides);
+    const first = this.aim.back ? button(say('action.cancel'), 'back-cancel', 'text') : choices('side', say('scan.side'), this.aim.side, sides);
     const take = `<button type="button" class="hks-take" data-act="take" aria-label="${esc(say('action.take'))}"${this.canTake() ? '' : ' aria-disabled="true"'}></button>`;
-    const again = this.reading === 'stopped' ? button(say('action.start_reader'), 'start-reader') : '';
-    this.put('shot', `<div class="hks-line">${first}${take}${this.back ? '<span></span>' : auto}</div><p>${esc(this.hint(row))}</p>${again}`);
+    const again = this.reading.at === 'stopped' ? button(say('action.start_reader'), 'start-reader') : '';
+    this.put('shot', `<div class="hks-line">${first}${take}${this.aim.back ? '<span></span>' : auto}</div><p>${esc(this.hint(row))}</p>${again}`);
   }
 
   private hint(row: ScanRow | undefined): string {
     const { say } = this.host;
     if (this.state.reader.problem) return '';
-    if (this.back) return say('scan.back_hint', { title: row ? rowTitle(say, row) : say('row.new') });
-    if (this.reading !== 'ready') return this.readerHint();
+    if (this.aim.back) return say('scan.back_hint', { title: row ? rowTitle(say, row) : say('row.new') });
+    if (this.reading.at !== 'ready') return this.readerHint();
     const hint = say(this.auto ? 'scan.auto_hint' : 'scan.button_hint');
     return this.eye.side === 'spine' ? `${hint} ${say('scan.tap_spine')}` : hint;
   }
 
   private readerHint(): string {
-    const key = { loading: 'scan.loading', stopped: 'scan.reader_stopped', none: 'scan.no_reader', ready: '' }[this.reading];
+    const key = { off: 'scan.loading', loading: 'scan.loading', stopped: 'scan.reader_stopped', none: 'scan.no_reader', ready: '' }[this.reading.at];
     return this.host.say(key);
   }
 
@@ -548,11 +548,11 @@ export class ScanScreen {
       const title = command.do === 'add_photo'
         ? say('row.back_of', { title: parent ? rowTitle(say, parent) : say('row.new') })
         : command.do === 'add_title' ? command.title : (command.titles[0] ?? '');
-      const row = { ...EMPTY_ROW, id: localId(command), fields: { title } };
+      const row = { ...EMPTY_ROW, id: rules.localId(command), fields: { title } };
       return show(row, { ...view(row), photo, local: state });
     });
     if (this.view === 'camera') {
-      this.list.show([...locals, ...this.state.rows.map((r) => show(r))].reverse());
+      this.list.show(rules.newestFirst(this.state.rows.map((r) => show(r)), locals));
       return;
     }
     const { open, added } = summaryOf(this.state, this.filter);
@@ -581,7 +581,7 @@ export class ScanScreen {
   }
 
   private debugText(): string {
-    return [...this.camera.debugLines(), `reader: ${this.reading}`, ...camLogLines()].join('\n');
+    return [...this.camera.debugLines(), `reader: ${this.reading.at}`, ...camLogLines()].join('\n');
   }
 }
 

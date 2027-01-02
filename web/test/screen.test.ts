@@ -352,6 +352,22 @@ describe('a change during an action', () => {
 });
 
 describe('the text reader', () => {
+  it('starts 1 time for 2 taps', async () => {
+    let ready: (r: TextReader) => void = () => undefined;
+    const startReader = vi.fn<() => Promise<TextReader>>(() => new Promise((done) => (ready = done)));
+    startReader.mockRejectedValueOnce(new Error(''));
+    await open(state({ auto: false }), { startReader });
+    const again = $('[data-act=start-reader]');
+    again.click();
+    await settle();
+    expect(has('[data-act=start-reader]')).toBe(false);
+    again.click();
+    await settle();
+    expect(startReader).toHaveBeenCalledTimes(2);
+    ready(reader);
+    await settle();
+    expect(text()).toContain('Tap the button for each item.');
+  });
   it('starts again 1 time by itself, and then with a tap', async () => {
     const startReader = vi.fn(async () => reader);
     await open(state({ auto: false }), { startReader });
@@ -472,4 +488,172 @@ describe('the summary', () => {
     expect(host.done).toHaveBeenCalledOnce();
     expect(host.confirm).not.toHaveBeenCalled();
   });
+});
+
+describe('an automatic picture', () => {
+  /** Let the camera wait in its second reading, which makes the picture. */
+  const inTheMiddle = async (first: ScanState = state()): Promise<() => Promise<void>> => {
+    let answer: (r: OcrResult) => void = () => undefined;
+    reader.read.mockResolvedValueOnce(OCR).mockImplementationOnce(() => new Promise((done) => (answer = done)));
+    await open(first);
+    await settle(400);
+    expect(reader.read).toHaveBeenCalledTimes(2);
+    reader.read.mockImplementation(() => new Promise(() => undefined));
+    return async () => {
+      answer(OCR);
+      await settle();
+    };
+  };
+  it('comes from the second reading', async () => {
+    await (await inTheMiddle())();
+    expect(sent).toMatchObject([{ do: 'add' }]);
+  });
+  it('does not go to a reader that was not on the screen', async () => {
+    const answer = await inTheMiddle(state({ reader: PHONE }));
+    screen.update(state());
+    await answer();
+    expect(sent).toEqual([]);
+  });
+  it.each([
+    ['the user types a title', () => $('[data-act=type-new]').click()],
+    ['the companion shows something else', () => screen.pause(true)],
+    ['the screen is not on the page', () => screen.element.remove()],
+    ['the user cannot see the camera', () => Object.assign($('.hks-cam'), { checkVisibility: () => false })],
+    ['the scan is closed', () => screen.close()],
+  ])('does not come while %s', async (_, act) => {
+    const answer = await inTheMiddle();
+    act();
+    await answer();
+    reader.read.mockResolvedValue(OCR);
+    await settle(3000);
+    expect(sent).toEqual([]);
+  });
+  it('does not come behind a question, and comes after it', async () => {
+    let decide: (yes: boolean) => void = () => undefined;
+    host.confirm = () => new Promise((done) => (decide = done));
+    await open(state({ rows: [row('a')] }));
+    $('[data-act=remove]').click();
+    await settle(3000);
+    expect(sent).toEqual([]);
+    decide(false);
+    await settle(3000);
+    expect(sent).toMatchObject([{ do: 'add' }]);
+  });
+  it('comes again after a pause', async () => {
+    await open(state());
+    screen.pause(true);
+    await settle(3000);
+    expect(sent).toEqual([]);
+    screen.pause(false);
+    await settle(3000);
+    expect(sent).toMatchObject([{ do: 'add' }]);
+  });
+});
+
+describe('a slow picture', () => {
+  let answer: (r: OcrResult) => void;
+  const start = async (first: ScanState): Promise<void> => {
+    await open(first);
+    reader.read.mockImplementation(() => new Promise((done) => (answer = done)));
+  };
+  it('of a back that the user cancelled is not used', async () => {
+    await start(state({ auto: false, rows: [row('a', { state: 'failed' })] }));
+    await tap('back-side');
+    await tap('take');
+    await tap('back-cancel');
+    answer(OCR);
+    await settle();
+    expect(sent.map((c) => c.do)).toEqual(['wait_for_back', 'wait_for_back']);
+    expect(screen.element.querySelectorAll('.hks-list > li')).toHaveLength(1);
+  });
+  it('is not lost with no question', async () => {
+    host.confirm = vi.fn(async () => false);
+    await start(state({ auto: false }));
+    await tap('take');
+    await tap('leave');
+    expect(host.confirm).toHaveBeenLastCalledWith('Leave the scan?', '1 scan is not saved and will be lost.');
+    expect(host.back).not.toHaveBeenCalled();
+    answer(OCR);
+    await settle();
+    await tap('leave');
+    expect(host.back).toHaveBeenCalledOnce();
+  });
+  it('is not sent after the scan is closed', async () => {
+    await start(state({ auto: false }));
+    await tap('take');
+    screen.close();
+    answer(OCR);
+    await settle();
+    expect(sent).toEqual([]);
+  });
+  it('says at the top of the list that the reader changed', async () => {
+    await start(state({ auto: false, rows: [row('a'), row('b')] }));
+    await tap('take');
+    screen.update(state({ auto: false, reader: PHONE, rows: [row('a'), row('b')] }));
+    answer(OCR);
+    await settle();
+    expect([...screen.element.querySelectorAll<HTMLElement>('.hks-list > li')].map((li) => li.dataset.row)).toEqual(['n1', 'b', 'a']);
+    expect($('.hks-say').textContent).toContain('The reader changed.');
+  });
+});
+
+describe('a double tap', () => {
+  it('reads a row on the phone 1 time, and sends nothing after the scan is closed', async () => {
+    await open(state({ auto: false, rows: [row('a', { state: 'failed' }), row('b', { state: 'failed' })] }));
+    await tap('summary');
+    const phone = $('[data-act=phone][data-id=a]');
+    phone.click();
+    phone.click();
+    await settle();
+    expect(sent.map((c) => c.do)).toEqual(['phone_result']);
+    let answer: (r: OcrResult) => void = () => undefined;
+    reader.read.mockImplementation(() => new Promise((done) => (answer = done)));
+    await tap('phone', '[data-id=b]');
+    screen.close();
+    answer(OCR);
+    await settle();
+    expect(sent).toHaveLength(1);
+  });
+  it('on the switch counts 1 time', async () => {
+    await open(state());
+    let saved = (): void => undefined;
+    host.send = (c) => new Promise((done) => {
+      sent.push(c);
+      saved = done;
+    });
+    await tap('auto');
+    await tap('auto');
+    expect(sent).toEqual([{ do: 'auto', on: false }]);
+    expect($('[data-act=auto]').getAttribute('aria-checked')).toBe('false');
+    saved();
+  });
+});
+
+describe('a camera that stands still', () => {
+  const paused = (value: boolean): void => void Object.defineProperty(HTMLVideoElement.prototype, 'paused', { value, writable: true, configurable: true });
+  it('takes no picture', async () => {
+    await open(state({ auto: false }));
+    paused(true);
+    await settle(1000);
+    await tap('type-new');
+    expect($('.hks-take').hasAttribute('aria-disabled')).toBe(true);
+    expect(text()).toContain('camera stopped');
+  });
+  it('goes on when it opens', async () => {
+    const play = vi.mocked(HTMLMediaElement.prototype.play);
+    await open(state({ auto: false }));
+    const before = play.mock.calls.length;
+    screen.close();
+    paused(true);
+    play.mockClear();
+    await open(state({ auto: false }));
+    expect(play.mock.calls.length).toBe(before + 1);
+  });
+});
+
+it('the summary ends the back', async () => {
+  await open(state({ auto: false, rows: [row('a', { state: 'failed' })] }));
+  await tap('back-side');
+  await tap('summary');
+  expect(sent).toEqual([true, false].map((on) => ({ do: 'wait_for_back', id: 'a', on })));
 });

@@ -56,6 +56,8 @@ export class Eye {
   auto = true;
   /** Do not look at all, for example while another screen is open. */
   paused = false;
+  /** False if the user cannot see the camera picture now. */
+  visible: () => boolean = () => true;
   private now: Side = 'spine';
   private point = { x: 0.5, y: 0.5 };
   /** A reading from before a tap or a change of the side does not count. */
@@ -68,6 +70,10 @@ export class Eye {
     private readonly box: () => { width: number; height: number },
     private readonly events: EyeEvents,
   ) {}
+
+  private get blind(): boolean {
+    return this.paused || !this.visible();
+  }
 
   get side(): Side {
     return this.now;
@@ -93,16 +99,16 @@ export class Eye {
 
   /** 1 frame of the camera. */
   async frame(video: HTMLVideoElement): Promise<void> {
-    if (this.paused || this.taking || !this.reader || this.now === 'back' || (this.now === 'cover' && !this.auto)) return;
+    if (this.blind || this.taking || !this.reader || this.now === 'back' || (this.now === 'cover' && !this.auto)) return;
     const { turn } = this;
     const still = await this.still(video);
     try {
       const look = await this.look(still);
-      if (turn !== this.turn || this.paused || !look) return;
+      if (turn !== this.turn || this.blind || !look) return;
       this.events.seen(look.seen);
       if (!this.auto || !this.gate.push(look.titles, Date.now())) return;
       const shot = await this.shot(still, look);
-      if (turn !== this.turn || this.paused) return this.gate.forget(look.titles);
+      if (turn !== this.turn || this.blind) return this.gate.forget(look.titles);
       this.last = { titles: look.titles, at: Date.now() };
       this.events.shot(shot);
     } finally {
