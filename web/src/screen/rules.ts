@@ -313,10 +313,17 @@ function shot(before: Flow, { id, shot: made, url, auto }: Extract<ScanEvent, { 
   return changed ? { ...step, say: { key: 'row.reader_changed' } } : step;
 }
 
+/** Only a back can wait for another one. It was for the reader that the user saw, so with a new
+ * reader it needs a tap. */
+function holdBacks({ locals, busy }: Flow): Locals {
+  const waits = ({ command, state }: Local): boolean => state === 'saving' && !busy.has(keyOf(command));
+  return new Map([...locals].map(([id, local]) => [id, waits(local) ? { ...local, state: 'changed' } : local]));
+}
+
 function update(before: Flow, { reader, rows, auto }: Extract<ScanEvent, { on: 'update' }>): Step {
   const there = new Set(rows);
   const typing = before.typing && !there.has(before.typing) ? null : before.typing;
-  const flow = { ...before, reader, rows, typing, auto: before.busy.has('auto') ? before.auto : auto, autoSaved: auto, locals: drop(before.locals, rows) };
+  const flow = { ...before, reader, rows, typing, auto: before.busy.has('auto') ? before.auto : auto, autoSaved: auto, locals: drop(readerKey(reader) === readerKey(before.reader) ? before.locals : holdBacks(before), rows) };
   const { back } = flow.aim;
   if (!back || there.has(back.id)) return only(flow);
   // If its photo is on the way, `shot` says it.

@@ -261,6 +261,8 @@ describe('a scan', () => {
     ids = 0;
     /** The row of each back that the camera made. */
     backs = new Map<string, string>();
+    /** The reader on the screen when the user made each photo, or sent it again. */
+    readers = new Map<string, string>();
     /** The rows for which a word about the back was lost. The 60 seconds end such a wait. */
     lost = new Set<string>();
 
@@ -271,6 +273,7 @@ describe('a scan', () => {
       this.flow = flow;
       for (const order of send) {
         const { command } = order;
+        if (command.do === 'add' || command.do === 'add_photo') expect(rules.readerKey(flow.reader), 'a photo goes to a reader that the user did not see').toBe(this.readers.get(rules.localId(command)));
         if (command.do === 'add_photo') expect(this.onTheWay.filter((o) => o.command.do === 'add_photo' && o.command.id === command.id), '2 backs of 1 row on the way').toEqual([]);
         if (order.key) expect(this.onTheWay.filter((o) => o.key === order.key), 'a second command for 1 row').toEqual([]);
         if (command.do === 'confirm') expect(event.on).toBe('command');
@@ -299,6 +302,10 @@ describe('a scan', () => {
     }
     note(event: rules.ScanEvent, rows: readonly string[]): void {
       const { taking } = this;
+      const reader = rules.readerKey(this.flow.reader);
+      if (event.on === 'take') this.readers.set('', reader);
+      if (event.on === 'again') this.readers.set(event.id, reader);
+      if (event.on === 'shot') for (const id of [event.id, `back:${event.id}`]) this.readers.set(id, event.auto ? reader : this.readers.get('') ?? '');
       if (event.on === 'take') this.taking = { back: this.flow.aim.back?.id ?? null, cancelled: false };
       if (event.on === 'cancel_back' && taking?.back && taking.back === this.flow.aim.back?.id) taking.cancelled = true;
       if (event.on === 'no_shot') this.taking = null;
@@ -497,7 +504,7 @@ describe('a scan', () => {
       else if (act === 'remove') w.ask({ row: id });
     })),
     // The user is fast: the whole picture of a back, and then the same button again.
-    fc.tuple(n, fc.constantFrom('', 'cancel', 'take')).map(([i, then]) => step(`back ${i} ${then}`, (w) => w.flow.rows.length > 0 && !w.taking, (w) => {
+    fc.tuple(n, fc.constantFrom('', 'cancel', 'take', 'twice')).map(([i, then]) => step(`back ${i} ${then}`, (w) => w.flow.rows.length > 0 && !w.taking, (w) => {
       const id = pick(w.flow.rows, i);
       const look = (): boolean => {
         if (rules.rowActs(w.shown(id), { reader: w.flow.reader, since: w.now - w.seen.at }).includes('back-side')) w.do({ on: 'back', id });
@@ -507,6 +514,13 @@ describe('a scan', () => {
       w.do({ on: 'take' });
       w.endTake(true);
       if (!then || !look()) return;
+      if (then === 'twice') {
+        // The first one is still on its way, and then the reader can change.
+        w.do({ on: 'take' });
+        w.endTake(true);
+        w.reader = READERS[i % READERS.length];
+        return w.update();
+      }
       if (then === 'take') w.do({ on: 'take' });
       w.do({ on: 'cancel_back' });
     })),
@@ -580,6 +594,21 @@ describe('a scan', () => {
       expect(next.send).toMatchObject([{ command: { photo_id: 'p3' }, key: 'new:back:p3' }]);
       expect([...next.flow.locals.keys()]).toEqual(['back:p3']);
     }
+    // With another reader, or with a problem of this one, the photo that waits needs a tap.
+    for (const reader of [PHONE, { ...AI, problem: 'ai_gone' }]) {
+      const held = go(two.flow, { on: 'update', reader, rows: ['a', 'b'], auto: true }, { on: 'sent', order: first.send[0], ok: true });
+      expect([held.send, [...held.flow.locals].map(([id, l]) => [id, l.state])]).toEqual([[], [['back:p2', 'changed']]]);
+    }
+    const phone = go(two.flow, { on: 'update', reader: PHONE, rows: ['a', 'b'], auto: true });
+    expect([...phone.flow.locals.values()].map((l) => l.state)).toEqual(['saving', 'changed']);
+    const tapped = go(phone.flow, { on: 'again', id: 'back:p2' }, { on: 'sent', order: first.send[0], ok: true });
+    expect(tapped.send).toMatchObject([{ command: { photo_id: 'p2' } }]);
+    // A photo that could not be saved needs a tap already, and the row still says why.
+    const lost = go(first.flow, { on: 'sent', order: first.send[0], ok: false }, { on: 'update', reader: PHONE, rows: ['a', 'b'], auto: true });
+    expect([...lost.flow.locals.values()].map((l) => l.state)).toEqual(['unsaved']);
+    // The same reader with another reason changes nothing.
+    const same = go(two.flow, { on: 'update', reader: { ...AI, why: 'x' }, rows: ['a', 'b'], auto: true });
+    expect([...same.flow.locals.values()].map((l) => l.state)).toEqual(['saving', 'saving']);
     // A back that goes again keeps its place in the list.
     const other = go(first.flow, { on: 'sent', order: first.send[0], ok: false }, { on: 'take' }, { ...PHOTO, id: 'n' }, { on: 'again', id: 'back:p' });
     expect([...other.flow.locals.keys()]).toEqual(['back:p', 'n']);

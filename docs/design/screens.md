@@ -95,7 +95,8 @@ because a title on a cover is data.
   same item. Then no automatic picture comes, and the button always works.
 - **A new photo of the back.** The user can take a second photo of the back before the first one is
   saved. Then the AI can read the first one. The second one goes out after that, and it takes the
-  place of the first one. So the newest photo always stays.
+  place of the first one. So the newest photo always stays. If the reader changes before that, the
+  second one waits for a tap.
 - **The hand-over to another companion.** The row only says where the item belongs.
 
 ## One-way doors
