@@ -103,7 +103,7 @@ export class ScanScreen {
     this.since = Date.now();
     for (const file of this.failedPhotos) this.photos.delete(file);
     this.failedPhotos.clear();
-    this.go({ on: 'update', reader: state.reader, rows: state.rows.map((row) => row.id), auto: state.auto });
+    void this.go({ on: 'update', reader: state.reader, rows: state.rows.map((row) => row.id), auto: state.auto });
   }
 
   /** The number of scans that are only on this page. `close` loses them, so ask the user before. */
@@ -113,11 +113,11 @@ export class ScanScreen {
 
   /** The companion shows something in front of the scan, so the camera takes nothing. */
   pause(on: boolean): void {
-    this.go({ on: 'pause', held: on });
+    void this.go({ on: 'pause', held: on });
   }
 
   close(): void {
-    this.go({ on: 'close' });
+    void this.go({ on: 'close' });
     clearInterval(this.clock);
     this.camera.stop();
     this.eye.close();
@@ -165,25 +165,25 @@ export class ScanScreen {
 
   private async take(): Promise<void> {
     if (!this.canTake()) return;
-    this.go({ on: 'take' });
+    void this.go({ on: 'take' });
     try {
       const shot = await this.eye.take(this.camera.video);
       if (shot) this.shot(shot, false);
-      else this.go({ on: 'no_shot' });
+      else void this.go({ on: 'no_shot' });
     } catch {
-      this.go({ on: 'no_shot' });
+      void this.go({ on: 'no_shot' });
       this.tell(this.host.say('camera.stopped'));
     }
   }
 
   private shot(shot: Shot, auto: boolean): void {
     const url = URL.createObjectURL(shot.photo);
-    this.go({ on: 'shot', id: this.parts.newId(), shot, url, auto });
+    void this.go({ on: 'shot', id: this.parts.newId(), shot, url, auto });
     if (![...this.flow.locals.values()].some((local) => local.photo === url)) URL.revokeObjectURL(url);
   }
 
-  /** Ask the rules what comes next, and do it. */
-  private go(event: rules.ScanEvent): void {
+  /** Ask the rules what comes next, and do it. It ends when the commands have their answer. */
+  private async go(event: rules.ScanEvent): Promise<void> {
     const before = this.flow;
     const { flow, send, say } = rules.step(before, event);
     this.flow = flow;
@@ -191,8 +191,9 @@ export class ScanScreen {
     // Free the pictures of the scans that are gone.
     for (const [id, { photo }] of before.locals) if (photo && !flow.locals.has(id)) URL.revokeObjectURL(photo);
     if (say) this.tell(this.host.say(say.key, { title: say.title ?? this.host.say('row.new') }));
-    for (const order of send) void this.send(order);
+    const answers = send.map((order) => this.send(order));
     this.render();
+    await Promise.all(answers);
   }
 
   private async send(order: rules.Order): Promise<void> {
@@ -204,7 +205,7 @@ export class ScanScreen {
       ok = false;
       this.tell((err as Error | undefined)?.message || this.host.say('error.not_saved'), true);
     }
-    this.go({ on: 'sent', order, ok });
+    void this.go({ on: 'sent', order, ok });
   }
 
   // ── What the user taps ──
@@ -233,17 +234,17 @@ export class ScanScreen {
 
   private async screenAct(act: string, value: string): Promise<void> {
     if (act === 'take') await this.take();
-    else if (act === 'side') this.go({ on: 'side', side: value as Side });
-    else if (act === 'auto') this.go({ on: 'auto', to: !this.flow.auto });
+    else if (act === 'side') void this.go({ on: 'side', side: value as Side });
+    else if (act === 'auto') void this.go({ on: 'auto', to: !this.flow.auto });
     else if (act === 'restart') await this.openCamera();
     else if (act === 'light') {
       const on = !this.light;
       this.light = await this.camera.setTorch(on).then(() => on, () => false);
     } else if (act === 'start-reader') await this.loadReader();
-    else if (act === 'use-phone') this.go({ on: 'command', key: 'use-phone', command: { do: 'use_phone' } });
-    else if (act === 'back-cancel') this.go({ on: 'cancel_back' });
+    else if (act === 'use-phone') void this.go({ on: 'command', key: 'use-phone', command: { do: 'use_phone' } });
+    else if (act === 'back-cancel') void this.go({ on: 'cancel_back' });
     else if (act === 'type-new') this.type('');
-    else if (act === 'type-cancel') this.go({ on: 'type', id: null });
+    else if (act === 'type-cancel') void this.go({ on: 'type', id: null });
     else if (act === 'summary') this.show('summary');
     else if (act === 'more') this.show('camera');
     else if (act === 'filter') this.filter = value as Filter;
@@ -255,7 +256,7 @@ export class ScanScreen {
   private async rowAct(act: string, id: string, row: ScanRow | undefined, data: DOMStringMap): Promise<void> {
     const { host } = this;
     const sure = (): Promise<boolean> => this.ask(host.say('remove.title'), host.say('remove.body'));
-    const send = (command: ScanCommand): void => this.go({ on: 'command', key: id, command });
+    const send = (command: ScanCommand): void => void this.go({ on: 'command', key: id, command });
     if (act === 'undo') send({ do: 'remove', id });
     else if (act === 'remove') {
       if (await sure()) send({ do: 'remove', id });
@@ -269,8 +270,8 @@ export class ScanScreen {
     else if (act === 'compare') host.compare?.(id);
     else if (act === 'back-side') this.startBack(id);
     else if (act === 'drop-local') {
-      if (await sure()) this.go({ on: 'drop', id });
-    } else if (act === 'send-local') this.go({ on: 'again', id });
+      if (await sure()) void this.go({ on: 'drop', id });
+    } else if (act === 'send-local') void this.go({ on: 'again', id });
   }
 
   private submit(event: Event): void {
@@ -279,24 +280,24 @@ export class ScanScreen {
     const title = String(new FormData(form).get('title') ?? '').trim();
     if (title) {
       const { id = '' } = form.dataset;
-      this.go({ on: 'title', id, title, newId: id ? '' : this.parts.newId() });
+      void this.go({ on: 'title', id, title, newId: id ? '' : this.parts.newId() });
     }
   }
 
   private type(id: string): void {
-    this.go({ on: 'type', id });
+    void this.go({ on: 'type', id });
     const where = id ? [...this.part('list').children].find((li) => (li as HTMLElement).dataset.row === id) : this.part('manual');
     where?.querySelector('input')?.focus();
   }
 
   private startBack(id: string): void {
     const { view } = this.flow;
-    this.go({ on: 'back', id });
+    void this.go({ on: 'back', id });
     if (view !== 'camera') this.shown();
   }
 
   private show(view: rules.Flow['view']): void {
-    this.go({ on: 'show', view });
+    void this.go({ on: 'show', view });
     this.shown();
   }
 
@@ -315,11 +316,11 @@ export class ScanScreen {
 
   /** Ask the user. The camera takes nothing behind the question. */
   private async ask(title: string, body: string): Promise<boolean> {
-    this.go({ on: 'ask' });
+    void this.go({ on: 'ask' });
     try {
       return await this.host.confirm(title, body);
     } finally {
-      this.go({ on: 'answer' });
+      void this.go({ on: 'answer' });
     }
   }
 
@@ -335,7 +336,9 @@ export class ScanScreen {
       await before;
       const photos = await Promise.all(row.photos.map(async ({ file, side }) => ({ side, photo: await this.download(file) })));
       const { texts, titles } = await readPhotos((image, options) => this.eye.read(image, options), photos);
-      this.go({ on: 'command', key: `phone:${row.id}`, command: { do: 'phone_result', id: row.id, texts, titles } });
+      // The next row can start, but this one has no buttons until its result is saved.
+      done();
+      await this.go({ on: 'command', key: `phone:${row.id}`, command: { do: 'phone_result', id: row.id, texts, titles } });
     } catch {
       this.tell(this.host.say('error.photo'), true);
     } finally {

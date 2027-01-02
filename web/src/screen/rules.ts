@@ -175,6 +175,8 @@ export interface Flow {
   rows: readonly string[];
   /** Take a picture with no tap. */
   auto: boolean;
+  /** The last value of `auto` that came from the companion. */
+  autoSaved: boolean;
   view: 'camera' | 'summary';
   /** The row whose title the user types, or empty for a new one. */
   typing: string | null;
@@ -230,7 +232,7 @@ export type ScanEvent =
   | { on: 'close' };
 
 export const newFlow = (reader: ScanReader, rows: readonly string[], auto: boolean, side: Side): Flow => ({
-  reader, rows, auto, view: 'camera', typing: null, asking: 0, held: false, aim: { side, back: null }, taking: null, locals: new Map(), busy: new Set(), closed: false,
+  reader, rows, auto, autoSaved: auto, view: 'camera', typing: null, asking: 0, held: false, aim: { side, back: null }, taking: null, locals: new Map(), busy: new Set(), closed: false,
 });
 
 /** The scans that are lost if the user leaves now, with the picture that the camera takes. */
@@ -278,7 +280,7 @@ function shot(before: Flow, { id, shot: made, url, auto }: Extract<ScanEvent, { 
 function update(before: Flow, { reader, rows, auto }: Extract<ScanEvent, { on: 'update' }>): Step {
   const there = new Set(rows);
   const typing = before.typing && !there.has(before.typing) ? null : before.typing;
-  const flow = { ...before, reader, rows, typing, auto: before.busy.has('auto') ? before.auto : auto, locals: drop(before.locals, rows) };
+  const flow = { ...before, reader, rows, typing, auto: before.busy.has('auto') ? before.auto : auto, autoSaved: auto, locals: drop(before.locals, rows) };
   const { back } = flow.aim;
   if (!back || there.has(back.id)) return only(flow);
   // If its photo is on the way, `shot` says it.
@@ -292,9 +294,22 @@ function sentOne(before: Flow, { order: { command, key }, ok }: Extract<ScanEven
   const flow = { ...before, busy };
   if (command.do === 'add' || command.do === 'add_photo' || command.do === 'add_title') return { ...flow, locals: sent(flow.locals, localId(command), ok) };
   if (command.do === 'set_title' && ok && flow.typing === command.id) return { ...flow, typing: null };
-  // It counted at once. Now it is as before if it was not saved.
-  if (command.do === 'auto' && !ok) return { ...flow, auto: !command.on };
+  // It counted at once. With an error, the last word of the companion counts, because it
+  // can have saved the change although its answer was lost.
+  if (command.do === 'auto') return ok ? { ...flow, autoSaved: command.on } : { ...flow, auto: flow.autoSaved };
   return flow;
+}
+
+/** The user does not want this scan. A row that waits for this back can go to the AI. */
+function dropOne(before: Flow, id: string): Step {
+  const command = before.locals.get(id)?.command;
+  const flow = { ...before, locals: drop(before.locals, [id]) };
+  if (command?.do !== 'add_photo' || !flow.rows.includes(command.id)) return only(flow);
+  const row = command.id;
+  const taking = flow.taking?.back === row && !flow.taking.cancelled;
+  const other = [...flow.locals.values()].some((l) => l.command.do === 'add_photo' && l.command.id === row);
+  if (taking || other || flow.aim.back?.id === row) return only(flow);
+  return { flow, send: [{ command: { do: 'wait_for_back', id: row, on: false }, key: '' }] };
 }
 
 /** What comes after an event. This is the only place that decides it. */
@@ -333,10 +348,13 @@ export function step(flow: Flow, event: ScanEvent): Step {
     case 'pause': return only({ ...flow, held: event.held });
     case 'auto': return flow.busy.has('auto') ? only(flow) : order({ ...flow, auto: event.to }, 'auto', { do: 'auto', on: event.to });
     case 'command': return order(flow, event.key, event.command);
-    case 'drop': return only({ ...flow, locals: drop(flow.locals, [event.id]) });
+    case 'drop': return dropOne(flow, event.id);
     case 'again': {
       const local = toSend(flow.locals, event.id);
-      return local ? add(flow, local.command, local.photo) : only(flow);
+      if (!local) return only(flow);
+      // The row gets this back now, so the camera does not ask for it.
+      const same = local.command.do === 'add_photo' && flow.aim.back?.id === local.command.id;
+      return add(same ? { ...flow, aim: endBack(flow.aim, false).aim } : flow, local.command, local.photo);
     }
     case 'close': return only({ ...flow, closed: true, locals: new Map() });
   }
