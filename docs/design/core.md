@@ -78,8 +78,9 @@ again after the user removed or confirmed it. The queue remembers the ids of the
 are gone (`Queue.ended`), so that copy makes no row.
 
 **Delete a photo.** `queue.remove`, `queue.expire` and `queue.add_photo` return the files to delete.
-They never return a file that another row names, or a file of an item. `queue.used_files` gives the
-files that the rows name.
+They never return a file that another row names, or a photo of a row that is for an item. They do
+not know the photos of the items, so the companion compares these itself. `queue.used_files` gives
+the files that the rows name.
 
 **A typed title.** `queue.type_title` adds a sure reading. A later answer of an AI, or a later
 reading of the phone, keeps that title and adds only the other fields.

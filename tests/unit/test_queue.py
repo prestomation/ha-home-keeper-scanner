@@ -243,6 +243,15 @@ def test_a_photo_that_another_row_names_stays() -> None:
     assert q.expire(both, 0)[1] == ()
 
 
+def test_an_old_row_gives_back_each_photo() -> None:
+    photos = tuple(q.Photo(file=f"{side}.jpg", side=side) for side in ("cover", "back"))
+    old = -q.KEEP_DAYS * DAY - 1
+    queue = filled(
+        row("a", photos=photos, changed=old, readings=(phone(),), reader=ON_PHONE)
+    )
+    assert q.expire(queue, 0)[1] == ("cover.jpg", "back.jpg")
+
+
 def test_a_new_photo_of_a_side_replaces_the_old_one() -> None:
     new = q.Photo(file="new.jpg", side="cover")
     for more, files in (({}, ("a.jpg",)), ({"item_id": "i"}, ())):
