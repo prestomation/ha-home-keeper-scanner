@@ -11,8 +11,9 @@ Read [docs/design/core.md](docs/design/core.md) before you change a rule,
 
 ## Hard gates
 
-- **All English text follows ASD-STE100.** Style: prestomation/style-guides. Read `base/` and
-  `oss/` at <https://github.com/prestomation/style-guides>.
+- **All English text follows the shared style guides.** Style: prestomation/style-guides. Read
+  `base/` and `oss/` at <https://github.com/prestomation/style-guides>.
+- **The ban on "not X but Y" stays**, in all text, with no exception.
 - **Never push to `main`.** Use a branch and a PR. Squash merge, with each check green and an
   approval.
 - **The core is pure.** `scanner_kit/` imports only Python and itself. It reads no clock and makes
