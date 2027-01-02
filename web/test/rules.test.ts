@@ -529,6 +529,18 @@ describe('a scan', () => {
     expect(go(off.flow, { on: 'sent', order: off.send[0], ok: false }).flow.auto).toBe(true);
     expect(go(off.flow, { on: 'sent', order: off.send[0], ok: true }, { on: 'update', reader: AI, rows: [], auto: false }).flow.auto).toBe(false);
   });
+  it('counts the picture that comes now, if the user did not cancel it', () => {
+    const taking = go(open, { on: 'back', id: 'a' }, { on: 'take' }).flow;
+    expect([open, taking, go(taking, { on: 'cancel_back' }).flow].map(rules.lostIfLeft)).toEqual([0, 1, 0]);
+  });
+  it('keeps the front that the camera takes if the user cancels the back of another row', () => {
+    const front: rules.ScanEvent = { ...PHOTO, shot: { ...PHOTO.shot, side: 'cover' } };
+    const { send } = go(open, { on: 'take' }, { on: 'back', id: 'a' }, { on: 'cancel_back' }, front);
+    expect(send).toMatchObject([{ command: { do: 'add', id: 'p', side: 'cover' } }]);
+  });
+  it('lets the row wait if the picture of its back fails and the user still looks at it', () => {
+    expect(go(open, { on: 'back', id: 'a' }, { on: 'take' }, { on: 'no_shot' }).send).toEqual([]);
+  });
   it('believes the companion if the answer to the switch was lost', () => {
     const off = go(open, { on: 'auto', to: false });
     const end = (ok: boolean): rules.ScanEvent => ({ on: 'sent', order: off.send[0], ok });
