@@ -12,11 +12,15 @@ import DecodeHintType from '@zxing/library/esm/core/DecodeHintType';
 import MultiFormatUPCEANReader from '@zxing/library/esm/core/oned/MultiFormatUPCEANReader';
 
 import type { BarcodeDetector } from './barcode';
+import { FORMATS } from './barcode-formats';
 
-/** A detector that decodes EAN-13, EAN-8 and UPC-A from video frames. */
+/** The same formats with the names of zxing. */
+const CODES = { ean_13: BarcodeFormat.EAN_13, ean_8: BarcodeFormat.EAN_8, upc_a: BarcodeFormat.UPC_A };
+
+/** A detector that decodes the product codes from video frames. */
 export function createZxingDetector(): Pick<BarcodeDetector, 'detect'> {
   const hints = new Map<DecodeHintType, unknown>();
-  hints.set(DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A]);
+  hints.set(DecodeHintType.POSSIBLE_FORMATS, FORMATS.map((name) => CODES[name]));
   hints.set(DecodeHintType.TRY_HARDER, true);
   const reader = new MultiFormatUPCEANReader(hints);
   const canvas = document.createElement('canvas');

@@ -7,6 +7,7 @@ import type { InferenceSession, Tensor } from 'onnxruntime-web/wasm';
 
 import { decodeSteps, isMixedScript, latinMask, type Reading } from './decode';
 import { convexHull, growBox, isTall, readingFrame, regions, smallestBox, type Point } from './geometry';
+import { direction, largestFirst, toTry } from './lines';
 import type { Box, TextLine } from './types';
 
 /** The numbers of the models, from their `inference.yml`. */
@@ -52,9 +53,9 @@ export class Ocr {
 
   async read(image: ImageBitmap, { size = 960, maxLines = 12 }: OcrOptions = {}): Promise<OcrResult> {
     const start = performance.now();
-    const found = (await this.find(image, size)).sort((a, b) => b.w * b.h - a.w * a.h);
+    const found = largestFirst(await this.find(image, size));
     const boxes = found.slice(0, maxLines);
-    const { turn, known } = await this.direction(image, boxes.filter(isTall).slice(0, 3));
+    const { turn, known } = await this.tryBoth(image, toTry(boxes));
     const lines: TextLine[] = [];
     for (const box of boxes) {
       const boxTurn = isTall(box) ? turn : 0;
@@ -64,17 +65,16 @@ export class Ocr {
     return { lines, ms: performance.now() - start, found: found.length };
   }
 
-  /** Does the text of a spine read down (90) or up (-90)? Try both on the largest lines. */
-  private async direction(image: ImageBitmap, boxes: Box[]): Promise<{ turn: number; known: Map<Box, Reading> }> {
+  /** Read these lines down and up, to find the direction of a spine. */
+  private async tryBoth(image: ImageBitmap, boxes: Box[]): Promise<{ turn: number; known: Map<Box, Reading> }> {
     const down = new Map<Box, Reading>();
     const up = new Map<Box, Reading>();
     for (const box of boxes) {
       down.set(box, await this.readBox(image, box, 90));
       up.set(box, await this.readBox(image, box, -90));
     }
-    const score = (m: Map<Box, Reading>): number =>
-      [...m.values()].reduce((sum, r) => sum + r.conf * r.text.length, 0);
-    return score(down) >= score(up) ? { turn: 90, known: down } : { turn: -90, known: up };
+    const turn = direction([...down.values()], [...up.values()]);
+    return { turn, known: turn === 90 ? down : up };
   }
 
   private async find(image: ImageBitmap, size: number): Promise<Box[]> {

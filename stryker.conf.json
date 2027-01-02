@@ -13,6 +13,7 @@
     "web/src/decode.ts",
     "web/src/picture.ts",
     "web/src/camera.ts",
+    "web/src/lines.ts",
     "web/src/ocr-client.ts"
   ],
   "thresholds": {

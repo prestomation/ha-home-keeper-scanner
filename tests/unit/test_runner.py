@@ -32,10 +32,12 @@ class Home:
         self.open: dict[str, asyncio.Future[Any]] = {}
         self.clock = 0.0
         self.ids = 0
+        self.phone = False
         self.runner = Runner(
             stored or q.Queue(),
             read=self.read,
             save=self.save,
+            may_send=lambda row: not self.phone,
             changed=self.seen.append,
             now=lambda: self.clock,
             new_id=self.new_id,
@@ -439,3 +441,88 @@ def test_an_error_of_a_listener_loses_nothing() -> None:
         assert q.find(home.saved[-1], "a").state == q.READY
 
     run(body)
+
+
+def test_a_row_does_not_go_out_after_the_user_chose_the_phone() -> None:
+    """The row waits for its first save when the user taps On this phone."""
+
+    async def body() -> None:
+        home = Home()
+        save, go, saved = home.runner._save, asyncio.Event(), asyncio.Event()
+
+        async def slow(queue: q.Queue) -> None:
+            await go.wait()
+            await save(queue)
+
+        async def change() -> None:
+            await saved.wait()
+            home.phone = True
+
+        home.runner._save = slow
+        adding = asyncio.ensure_future(home.add("a", "b"))
+        await settle()
+        changing = asyncio.ensure_future(home.runner.phone_only(change))
+        await settle()
+        go.set()
+        await adding
+        # The setting is not saved yet, but the user already tapped.
+        assert home.state("a") == (q.FAILED, "scan_phone_only")
+        saved.set()
+        await changing
+        await settle()
+        assert home.asked == []
+        assert home.state("b") == (q.FAILED, "scan_phone_only")
+        home.phone = False
+        await home.add("c")
+        assert home.asked == ["c"]
+
+    run(body)
+
+
+def test_a_setting_that_is_not_saved_changes_nothing() -> None:
+    async def body() -> None:
+        home = Home()
+        await home.add("a", "b")
+
+        async def change() -> None:
+            raise OSError("no space")
+
+        with pytest.raises(OSError, match="no space"):
+            await home.runner.phone_only(change)
+        assert home.state("b") == (q.WAITING, "")
+        await home.end("a", {"title": "Heat"})
+        assert home.asked == ["a", "b"]
+
+    run(body)
+
+
+def test_a_stored_row_does_not_go_out_if_the_setting_is_the_phone() -> None:
+    async def body() -> None:
+        home = Home(q.add(q.Queue(), row("a")))
+        home.phone = True
+        await home.runner.start()
+        await settle()
+        assert home.asked == []
+        assert home.state("a") == (q.FAILED, "scan_phone_only")
+
+    run(body)
+
+
+@pytest.mark.parametrize("closing", [False, True])
+def test_only_a_failed_save_before_the_stop_is_an_error(
+    closing: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def body() -> None:
+        home = Home()
+        await home.add("a")
+        home.runner._save = full
+        if closing:
+            home.open["a"].set_result({"title": "Heat"})
+            await home.runner.close()
+        else:
+            await home.end("a", {"title": "Heat"})
+
+    with caplog.at_level("DEBUG"):
+        run(body)
+    found = {r.levelname for r in caplog.records if "is not saved" in r.message}
+    assert found == ({"DEBUG"} if closing else {"ERROR"})

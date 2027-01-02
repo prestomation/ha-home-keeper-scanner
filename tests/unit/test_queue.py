@@ -173,20 +173,22 @@ def test_an_error_does_not_change_what_the_user_looks_at() -> None:
 
 def test_try_again_is_1_new_request() -> None:
     failed = q.fail(sent(row()), "r1", "ai_failed", 20)
-    queue = q.send_again(failed, "a", TEXT, 21)
+    queue = q.send_again(failed, "a", TEXT, 21, "tapped")
     got = q.find(queue, "a")
     assert (got.state, got.reader, got.note, got.changed) == (q.WAITING, TEXT, "", 21)
+    # The user who tapped must be allowed to use the AI.
+    assert got.user_id == "tapped"
     with refused("scan_busy"):
-        q.send_again(queue, "a", TEXT, 22)
+        q.send_again(queue, "a", TEXT, 22, "u")
     with refused("scan_nothing_to_send"):
-        q.send_again(failed, "a", ON_PHONE, 22)
+        q.send_again(failed, "a", ON_PHONE, 22, "u")
     with refused("scan_gone"):
-        q.send_again(failed, "b", TEXT, 22)
+        q.send_again(failed, "b", TEXT, 22, "u")
 
 
 def test_try_again_while_the_request_is_open_sends_nothing() -> None:
     queue = q.read_on_phone(sent(row()), "a", {}, {"title": "Phone"}, 20)
-    got = q.find(q.send_again(queue, "a", TEXT, 21), "a")
+    got = q.find(q.send_again(queue, "a", TEXT, 21, "u"), "a")
     assert (got.state, got.changed, got.note) == (q.READING, 21, "")
     assert got.request is not None
     assert got.request.id == "r1"
@@ -231,9 +233,11 @@ def test_read_again() -> None:
     assert q.read_again(queue, row("b", item_id="i1")) == (queue, "a")
     queue = q.answer(queue, "r1", {"title": "AI"}, 20)
     fresh = row("b", item_id="i1", changed=30.0, reader=TEXT, texts={"back": "B"})
+    fresh = replace(fresh, user_id="tapped")
     queue, row_id = q.read_again(queue, fresh)
     got = q.find(queue, "a")
     assert (row_id, got.state, got.reader, got.changed) == ("a", q.WAITING, TEXT, 30.0)
+    assert got.user_id == "tapped"
     assert (got.photos, got.texts, len(got.readings)) == (
         fresh.photos,
         {"back": "B"},
@@ -273,7 +277,7 @@ def test_an_old_row_that_is_read_again_does_not_expire() -> None:
 
 def test_a_second_try_that_fails_keeps_the_first_reading() -> None:
     ready = q.answer(sent(row()), "r1", {"title": "Heat"}, 20)
-    again = q.send_again(ready, "a", PICTURES, 21)
+    again = q.send_again(ready, "a", PICTURES, 21, "u")
     second, _ = q.start(again, "r2", 22)
     for queue in (
         q.fail(second, "r2", "ai_failed", 23),
@@ -309,7 +313,7 @@ def test_the_reading_that_stays_after_an_error(by: str, shown: int, want: int) -
 
 def test_photos_deleted_keeps_an_open_proposal() -> None:
     ready = q.answer(sent(row(item_id="i1")), "r1", {"title": "Heat"}, 20)
-    queue = q.photos_deleted(q.send_again(ready, "a", PICTURES, 21), "i1")
+    queue = q.photos_deleted(q.send_again(ready, "a", PICTURES, 21, "u"), "i1")
     assert q.find(queue, "a").state == q.READY
 
 
@@ -346,7 +350,7 @@ def test_an_item_has_1_row() -> None:
 def test_an_estimate_counts_an_open_request_of_a_later_row() -> None:
     queue = filled(row("a", reader=ON_PHONE), row("b"))
     queue, _ = q.start(queue, "r1", 0)
-    queue = q.send_again(queue, "a", PICTURES, 1)
+    queue = q.send_again(queue, "a", PICTURES, 1, "u")
     queue = q.Queue(rows=queue.rows, times={"ai_task.big|pictures": (60.0,) * 3})
     assert q.estimate(queue, "a", 1) == 119
 
