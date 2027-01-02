@@ -258,8 +258,8 @@ describe('a scan', () => {
     ids = 0;
     /** The row of each back that the camera made. */
     backs = new Map<string, string>();
-    /** The rows that wait for a back, as the screen told it. */
-    waits = new Set<string>();
+    /** The rows for which a word about the back was lost. The 60 seconds end such a wait. */
+    lost = new Set<string>();
 
     do(event: rules.ScanEvent): void {
       const { flow, send } = rules.step(this.flow, event);
@@ -270,7 +270,7 @@ describe('a scan', () => {
         const { command } = order;
         if (order.key) expect(this.onTheWay.filter((o) => o.key === order.key), 'a second command for 1 row').toEqual([]);
         if (command.do === 'confirm') expect(event.on).toBe('command');
-        // The row that the user saw counts. A late copy of a deleted scan can make it again.
+        // The row that the user saw counts.
         if (command.do === 'try_again' || command.do === 'phone_result' || command.do === 'confirm') {
           const row = this.seen.rows.get(command.id);
           if (row?.state === 'waiting') expect(this.now, `${command.do} in the 5 seconds`).toBeGreaterThanOrEqual(row.hold);
@@ -279,7 +279,6 @@ describe('a scan', () => {
           const comes = [...this.open].some((id) => this.backs.get(id) === command.id) || (this.taking?.back === command.id && !this.taking.cancelled);
           expect(comes, 'the row goes to the AI before its back').toBe(false);
         }
-        if (command.do === 'wait_for_back') this.waits[command.on ? 'add' : 'delete'](command.id);
         this.onTheWay.push(order);
       }
       this.check();
@@ -311,8 +310,6 @@ describe('a scan', () => {
       if (event.on === 'auto' && !this.onTheWay.some((o) => o.key === 'auto')) this.switchedTo = event.to;
       if (event.on === 'update') {
         for (const id of event.rows) this.open.delete(id);
-        // A wait ends with its row. If a late copy makes the row again, the 60 seconds end it.
-        for (const id of this.waits) if (!event.rows.includes(id)) this.waits.delete(id);
         if (this.field && !event.rows.includes(this.field)) this.field = null;
       }
       if (event.on === 'sent' && event.ok) {
@@ -335,11 +332,15 @@ describe('a scan', () => {
       expect(flow.aim.side === 'back').toBe(!!flow.aim.back);
       expect(!!flow.taking).toBe(!!taking);
       if (this.onTheWay.some((o) => o.key === 'auto')) expect(flow.auto).toBe(this.switchedTo);
-      // The row of a back waits for it, and no row waits for a back that does not come.
-      if (flow.aim.back) expect([...this.waits], 'the row does not wait').toContain(flow.aim.back.id);
+      // With no word on its way, a row waits only for a back that can come.
       const coming = new Set([flow.aim.back?.id, taking?.cancelled ? null : taking?.back]);
       for (const { command } of flow.locals.values()) if (command.do === 'add_photo') coming.add(command.id);
-      expect([...this.waits].filter((id) => flow.rows.includes(id) && !coming.has(id)), 'a row waits for nothing').toEqual([]);
+      for (const [id, row] of this.rows) {
+        const told = this.onTheWay.some(({ command }) => (command.do === 'wait_for_back' || command.do === 'add_photo') && command.id === id);
+        if (row.state !== 'waiting' || told || this.lost.has(id) || !flow.rows.includes(id)) continue;
+        if (flow.aim.back?.id === id) expect(row.back, 'the row does not wait').toBeGreaterThan(0);
+        if (!coming.has(id)) expect(row.back, 'a row waits for nothing').toBe(0);
+      }
     }
     /** The row as the user sees it, which can be old. */
     shown(id: string): ScanRow {
@@ -348,18 +349,22 @@ describe('a scan', () => {
     }
     /** The companion does it. */
     save({ command }: rules.Order): void {
+      // As in the kit, a late copy of a scan that is gone makes no row.
       if (command.do === 'add') {
-        if (!this.rows.has(command.id)) this.rows.set(command.id, stored({ hold: command.auto ? this.now + 5 : 0, photos: [{ file: command.id, side: command.side }] }));
+        if (!this.saved.has(command.id)) this.rows.set(command.id, stored({ hold: command.auto ? this.now + 5 : 0, photos: [{ file: command.id, side: command.side }] }));
         this.saved.add(command.id);
       }
-      if (command.do === 'add_title') this.rows.set(command.id, stored({ state: 'ready', photos: [] }));
+      if (command.do === 'add_title') {
+        if (!this.saved.has(command.id)) this.rows.set(command.id, stored({ state: 'ready', photos: [] }));
+        this.saved.add(command.id);
+      }
       if (command.do === 'auto') this.auto = command.on;
       const row = 'id' in command ? this.rows.get(command.id) : undefined;
       if (command.do === 'add_photo') {
         // A photo for a row that is gone has no place. The user deleted the row.
         this.saved.add(command.photo_id);
         row?.photos.push({ file: command.photo_id, side: 'back' });
-        if (this.flow.aim.back?.id !== command.id) this.waits.delete(command.id);
+        if (row) row.back = 0;
       }
       if (command.do === 'remove' || command.do === 'confirm') this.rows.delete(command.id);
       if (!row) return;
@@ -383,7 +388,13 @@ describe('a scan', () => {
       else this.do({ on: 'no_shot' });
     }
     endOrder(i: number, done: boolean, answer: boolean): void {
-      const [order] = this.onTheWay.splice(i % this.onTheWay.length, 1);
+      const picked = this.onTheWay[i % this.onTheWay.length];
+      // The words about a back come in their order. A photo is slower, so a later word can overtake it.
+      const before = this.onTheWay.slice(0, this.onTheWay.indexOf(picked)).find(({ command }) => command.do === 'wait_for_back' && 'id' in picked.command && command.id === picked.command.id);
+      const order = before ?? picked;
+      this.onTheWay.splice(this.onTheWay.indexOf(order), 1);
+      const { command } = order;
+      if (command.do === 'wait_for_back' || (done && command.do === 'add_photo')) this.lost[done ? 'delete' : 'add'](command.id);
       if (done) this.save(order);
       this.do({ on: 'sent', order, ok: done && answer });
     }
@@ -414,6 +425,11 @@ describe('a scan', () => {
     fc.boolean().map((good) => step(`picture ${good}`, (w) => !!w.taking, (w) => w.endTake(good))),
     fc.constant(step('automatic', (w) => w.flow.auto && !w.taking && !rules.mustPause(w.flow) && w.flow.aim.side !== 'back', (w) => w.shot(true, 'spine'))),
     fc.tuple(n, fc.boolean(), fc.boolean()).map(([i, done, answer]) => step(`saved ${i} ${done} ${answer}`, (w) => w.onTheWay.length > 0, (w) => w.endOrder(i, done, answer))),
+    // The connection is good again, so the companion has each command.
+    fc.array(n, { minLength: 1, maxLength: 4 }).map((order) => step(`all saved ${order.join()}`, (w) => w.onTheWay.length > 0, (w) => {
+      for (let i = 0; w.onTheWay.length; i += 1) w.endOrder(order[i % order.length], true, true);
+      w.update();
+    })),
     fc.constant(step('update', always, (w) => w.update())),
     fc.nat(8).map((s) => step(`time ${s}`, always, (w) => {
       w.now += s;
@@ -498,7 +514,9 @@ describe('a scan', () => {
       expect(rules.step(closed, { on: 'show', view: 'camera' })).toEqual({ flow: closed, send: [] });
       w.taking = null;
       while (w.onTheWay.length) w.save(w.onTheWay.pop() as rules.Order);
-      w.waits.clear();
+      // The screen cannot say more. The 60 seconds end each wait.
+      for (const row of w.rows.values()) row.back = 0;
+      w.lost.clear();
       w.open.clear();
       [w.questions, w.field, w.view, w.held] = [[], null, 'camera', false];
       w.seen = { at: w.now, rows: new Map(w.rows) };
@@ -537,6 +555,22 @@ describe('a scan', () => {
     // The companion has it, so the next Cancel counts again.
     const saved = go(saving.flow, { on: 'sent', order: saving.send[0], ok: true }, { on: 'back', id: 'a' }, { on: 'cancel_back' });
     expect(saved.send).toMatchObject([{ command: { do: 'wait_for_back', id: 'a', on: false } }]);
+  });
+  it('lets a row wait for a second back only after the first one is saved', () => {
+    const on = [{ command: { do: 'wait_for_back', id: 'a', on: true }, key: '' }];
+    const saving = go(open, { on: 'back', id: 'a' }, { on: 'take' }, PHOTO);
+    const again = go(saving.flow, { on: 'back', id: 'a' });
+    expect(again.send).toEqual([]);
+    for (const ok of [true, false]) {
+      const end: rules.ScanEvent = { on: 'sent', order: saving.send[0], ok };
+      expect(go(again.flow, end).send).toEqual(on);
+      // The user does not want it any more, or wants the back of another row.
+      expect(go(again.flow, { on: 'cancel_back' }, end).send).toEqual([]);
+      expect(go(again.flow, { on: 'back', id: 'b' }, end).send).toEqual([]);
+    }
+    // A photo that could not be saved does not end a wait by itself.
+    const failed = go(saving.flow, { on: 'sent', order: saving.send[0], ok: false }).flow;
+    expect(go(failed, { on: 'back', id: 'a' }).send).toEqual(on);
   });
   it('does not end the back of another row', () => {
     const { flow, send } = go(open, { on: 'back', id: 'a' }, { on: 'take' }, { on: 'back', id: 'b' }, PHOTO);

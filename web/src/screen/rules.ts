@@ -245,16 +245,22 @@ function order(flow: Flow, key: string, command: ScanCommand): Step {
   return { flow: { ...flow, busy: new Set(flow.busy).add(key) }, send: [{ command, key }] };
 }
 
+/** The backs of this row that the page has and the companion does not. */
+const backsOf = ({ locals }: Flow, row: string): Local[] => [...locals.values()].filter(({ command }) => command.do === 'add_photo' && command.id === row);
+
 /** True if the camera takes the back of this row now, or the page has it and the companion does not. */
-const backComes = ({ taking, locals }: Flow, row: string): boolean => (!!taking && !taking.cancelled && taking.back === row)
-  || [...locals.values()].some(({ command }) => command.do === 'add_photo' && command.id === row);
+const backComes = (flow: Flow, row: string): boolean => (!!flow.taking && !flow.taking.cancelled && flow.taking.back === row) || backsOf(flow, row).length > 0;
 
 /** The row can go to the AI now. If its back comes, that photo frees the row. An earlier word
  * would let the row go with no back. */
 const free = (flow: Flow, row: string): Order[] => (backComes(flow, row) ? [] : [{ command: { do: 'wait_for_back', id: row, on: false }, key: '' }]);
 
+/** The row waits for its back. A photo that is being saved can come after this word and end the
+ * wait, or before it. So the word goes out when the photo is saved. */
+const wait = (flow: Flow, row: string): Order[] => (backsOf(flow, row).some((l) => l.state === 'saving') ? [] : [{ command: { do: 'wait_for_back', id: row, on: true }, key: '' }]);
+
 function aimAt(flow: Flow, { aim, send }: Turn): Step {
-  const orders = send.flatMap((c) => (c.do === 'wait_for_back' && !c.on ? free(flow, c.id) : [{ command: c, key: '' }]));
+  const orders = send.flatMap((c) => (c.do === 'wait_for_back' ? (c.on ? wait : free)(flow, c.id) : [{ command: c, key: '' }]));
   return { flow: { ...flow, aim }, send: orders };
 }
 
@@ -327,7 +333,12 @@ export function step(flow: Flow, event: ScanEvent): Step {
       const left = back && flow.aim.back?.id !== back && flow.rows.includes(back);
       return { flow: next, send: left ? free(next, back) : [] };
     }
-    case 'sent': return only(sentOne(flow, event));
+    case 'sent': {
+      const next = sentOne(flow, event);
+      const { command } = event.order;
+      // The user takes this back again, and the word for that did not go out yet.
+      return { flow: next, send: command.do === 'add_photo' && next.aim.back?.id === command.id ? wait(next, command.id) : [] };
+    }
     case 'side': return aimAt(flow, pickSide(flow.aim, event.side));
     case 'back': return aimAt({ ...flow, view: 'camera' }, startBack(flow.aim, event.id));
     case 'cancel_back': {
