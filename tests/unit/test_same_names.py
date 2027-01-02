@@ -66,3 +66,9 @@ def test_the_screen_gets_the_fields_that_it_reads() -> None:
 def test_a_typed_title_has_the_same_limit() -> None:
     (limit,) = re.findall(r'maxlength="(\d+)"', (SCREEN / "rows.ts").read_text())
     assert int(limit) == extract.MAX_TITLE
+
+
+def test_the_test_page_waits_as_long_as_the_queue() -> None:
+    page = (ROOT / "web/demo/companion.ts").read_text()
+    found = dict(re.findall(r"const (HOLD|BACK)_SECONDS = (\d+);", page))
+    assert found == {"HOLD": str(q.HOLD_SECONDS), "BACK": str(q.BACK_SECONDS)}
