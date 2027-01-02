@@ -9,6 +9,7 @@ version.
 
 - How it works: [docs/design/core.md](docs/design/core.md) and
   [docs/design/engine.md](docs/design/engine.md).
+- The screens: [docs/design/screens.md](docs/design/screens.md). Ideas: [IDEAS.md](IDEAS.md).
 - How a companion takes it: [docs/design/copies.md](docs/design/copies.md).
 - Rules for a change: [AGENTS.md](AGENTS.md).
 

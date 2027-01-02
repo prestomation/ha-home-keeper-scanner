@@ -42,12 +42,12 @@ def test_each_setting_with_each_state(
     entity: str | None, reader: Reader, problem: str
 ) -> None:
     get = ENTITIES.get
-    assert choose(AUTOMATIC, None, entity, get) == Choice(reader)
-    assert choose(AI, None, entity, get) == Choice(reader, problem)
+    assert choose(AUTOMATIC, None, entity, get) == Choice(reader, "", problem)
+    assert choose(AI, None, entity, get) == Choice(reader, problem, problem)
     assert choose(AI, entity, "ai_task.text", get) == (
-        Choice(reader, problem) if entity else Choice(TEXT)
+        Choice(reader, problem, problem) if entity else Choice(TEXT)
     )
-    assert choose(PHONE, entity, entity, get) == Choice(ON_PHONE)
+    assert choose(PHONE, entity, entity, get) == Choice(ON_PHONE, why="ai_not_wanted")
 
 
 def test_automatic_uses_the_entity_of_the_home_only() -> None:

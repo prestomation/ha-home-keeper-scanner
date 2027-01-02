@@ -53,7 +53,9 @@ async def test_no_form(hass: HomeAssistant, setting: str) -> None:
     assert ai.preferred(hass) == ENTITY
     with missing("structure"):
         got = ai.reader_now(hass, setting, None)
-    assert got == Choice(ON_PHONE, "ai_cannot_read" if setting == AI else "")
+    assert got == Choice(
+        ON_PHONE, "ai_cannot_read" if setting == AI else "", "ai_cannot_read"
+    )
 
 
 async def test_no_pictures(hass: HomeAssistant) -> None:

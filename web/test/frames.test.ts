@@ -1,6 +1,6 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { AGREE_MS, AWAY_MS, FrameGate, editDistance, sameText } from '../src/frames';
+import { AGREE_MS, AWAY_MS, FrameGate, editDistance, sameItem, sameText, sameTexts } from '../src/frames';
 
 describe('editDistance', () => {
   it.each([['', '', 0], ['abc', '', 3], ['', 'ab', 2], ['kitten', 'sitting', 3], ['heat', 'heat', 0]])(
@@ -64,9 +64,42 @@ describe('FrameGate', () => {
     expect(gate.push('Alien', 500 + AGREE_MS)).toBeNull();
     expect(gate.push('Alien', 499 + 2 * AGREE_MS)).toBe('Alien');
   });
-  it('gives the same item again after it was away', () => {
+  it('never gives the same item 2 times in a row', () => {
     const gate = new FrameGate();
     gate.accept('Heat', 0);
+    for (const day of [1, 2, 3]) expect(gate.push('Heat', day * 24 * 60 * 60 * 1000)).toBeNull();
+    gate.accept('HEAT', 1);
+    gate.accept('Alien', 2);
+    expect([gate.push('Heat', AWAY_MS + 1), gate.push('Heat', AWAY_MS + 2)]).toEqual([null, 'Heat']);
+  });
+  it('knows an item when its title and its author change places', () => {
+    const gate = new FrameGate();
+    expect(gate.push(['MICHAEL MANN', 'HEAT'], 0)).toBeNull();
+    expect(gate.push(['HEAT', 'MICHAEL MANN'], 100)).toBe('HEAT');
+    for (let i = 2; i < 9; i++) expect(gate.push(i % 2 ? ['HEAT', 'MICHAEL MANN'] : ['MICHAEL MANN', 'HEAT'], i * 100)).toBeNull();
+    // Another item by the same person is another item.
+    expect(gate.push(['MICHAEL MANN', 'THIEF'], 1000)).toBeNull();
+    expect(gate.push(['THIEF', 'MICHAEL MANN'], 1100)).toBe('THIEF');
+    expect([sameItem([], []), sameItem(['A B'], []), sameItem(['one', 'two', 'three'], ['three', 'one'])]).toEqual([false, false, true]);
+  });
+  it('knows an item when 1 of its texts is missing', () => {
+    const gate = new FrameGate();
+    gate.accept(['HEAT', 'MICHAEL MANN'], 0);
+    for (let i = 1; i < 5; i++) expect(gate.push(['MICHAEL MANN'], i)).toBeNull();
+    gate.accept(['DUNE'], 10);
+    for (let i = 11; i < 15; i++) expect(gate.push(['FRANK HERBERT', 'DUNE'], i)).toBeNull();
+    expect([sameTexts(['A B', 'C D'], ['C D', 'A B']), sameTexts(['A B'], ['A B', 'C D']), sameTexts(['A B', 'C D'], ['A B'])]).toEqual([true, false, false]);
+  });
+  it('can forget an item', () => {
+    const gate = new FrameGate();
+    gate.accept('Heat', 0);
+    gate.forget('HEAT');
+    expect([gate.push('Heat', 1), gate.push('Heat', 2)]).toEqual([null, 'Heat']);
+  });
+  it('gives the same item again after another item and some time', () => {
+    const gate = new FrameGate();
+    gate.accept('Heat', 0);
+    gate.accept('Alien', 0);
     expect(gate.push('Heat', AWAY_MS - 1)).toBeNull();
     expect(gate.push('Heat', 2 * AWAY_MS - 1)).toBeNull();
     expect(gate.push('Heat', 2 * AWAY_MS)).toBe('Heat');
@@ -115,17 +148,12 @@ describe('FrameGate', () => {
     await fc.assert(fc.property(fc.array(step), (steps) => {
       const gate = new FrameGate();
       let now = 0;
-      let seen = 0;
-      let longest = 0;
       let count = 0;
       for (const [text, wait] of steps) {
         now += wait;
         if (gate.push(text, now)) count++;
-        if (!text) continue;
-        longest = Math.max(longest, seen ? now - seen : 0);
-        seen = now;
       }
-      if (longest < AWAY_MS) expect(count).toBeLessThanOrEqual(1);
+      expect(count).toBeLessThanOrEqual(1);
     }));
   });
 });

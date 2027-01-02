@@ -546,3 +546,107 @@ def test_a_mapping_of_another_type_can_be_stored() -> None:
     target = MappingProxyType({"shelf_id": "s"})
     stored = dump(filled(row(target=target)))["rows"][0]
     assert stored["target"] == {"shelf_id": "s"}
+
+
+def test_an_automatic_picture_waits_before_it_goes_to_the_ai() -> None:
+    queue = filled(row("a", hold=5), row("b"))
+    assert q.next_start(queue, 0) == 0
+    queue, first = q.start(queue, "r1", 0)
+    # The row behind it does not wait for it.
+    assert first is not None
+    assert first.id == "b"
+    assert q.next_start(queue, 0) is None
+    queue = q.answer(queue, "r1", {"title": "B"}, 1)
+    assert q.start(queue, "r2", 1) == (queue, None)
+    assert q.next_start(queue, 1) == 4
+    _, second = q.start(queue, "r2", 5)
+    assert second is not None
+    assert second.id == "a"
+
+
+def test_a_clock_that_jumped_back_does_not_hold_a_row() -> None:
+    queue = filled(row(hold=1000))
+    assert q.next_start(queue, 1000 - q.BACK_SECONDS) == q.BACK_SECONDS
+    assert q.next_start(queue, 0) == 0
+    assert q.next_start(q.Queue(), 0) is None
+
+
+BACK = q.Photo(file="back.jpg", side="back")
+
+
+def test_the_back_goes_with_a_row_that_waits() -> None:
+    queue = q.add_photo(filled(row(hold=3)), "a", BACK, "text", TEXT, 1, "u")
+    got = q.find(queue, "a")
+    assert [p.side for p in got.photos] == ["cover", "back"]
+    assert got.texts == {"cover": "HEAT", "back": "text"}
+    assert (got.state, got.reader, got.changed) == (q.WAITING, PICTURES, 1)
+    again = q.Photo(file="new.jpg", side="back")
+    queue = q.add_photo(queue, "a", again, "", TEXT, 2, "u")
+    assert q.find(queue, "a").photos[1:] == (again,)
+    assert q.find(queue, "a").texts["back"] == "text"
+
+
+def test_the_back_sends_a_row_with_a_result_again() -> None:
+    queue = q.answer(sent(row()), "r1", {"title": "Heat"}, 20)
+    got = q.find(q.add_photo(queue, "a", BACK, "", PICTURES, 21, "u"), "a")
+    assert (got.state, len(got.photos)) == (q.WAITING, 2)
+    alone = q.find(q.add_photo(queue, "a", BACK, "", ON_PHONE, 21, "u"), "a")
+    assert (alone.state, len(alone.photos)) == (q.READY, 2)
+
+
+def test_the_back_stays_with_an_open_request_and_asks_nothing() -> None:
+    queue = q.add_photo(sent(row()), "a", BACK, "", PICTURES, 21, "u")
+    got = q.find(queue, "a")
+    assert (got.state, got.photos[-1]) == (q.READING, BACK)
+    queue = q.answer(queue, "r1", {"title": "Heat"}, 22)
+    assert q.start(queue, "r2", 23)[1] is None
+    # The user can ask the AI again, and that answer is for all the photos.
+    assert q.find(queue, "a").note == "scan_new_photo"
+    queue, _ = q.start(q.send_again(queue, "a", PICTURES, 24, "u"), "r2", 24)
+    assert q.find(q.answer(queue, "r2", {"title": "Heat"}, 25), "a").note == ""
+
+
+def test_an_ai_that_gets_text_misses_no_photo() -> None:
+    queue, _ = q.start(filled(row(reader=TEXT)), "r1", 10)
+    queue = q.add_photo(queue, "a", BACK, "", TEXT, 11, "u")
+    queue = q.answer(queue, "r1", {"title": "Heat"}, 12)
+    assert q.find(queue, "a").note == ""
+
+
+def test_the_same_photo_counts_1_time() -> None:
+    queue = q.answer(sent(row()), "r1", {"title": "Heat"}, 20)
+    once = q.add_photo(queue, "a", BACK, "", PICTURES, 21, "u")
+    queue, _ = q.start(once, "r2", 22)
+    queue = q.answer(queue, "r2", {"title": "Heat"}, 23)
+    assert q.add_photo(queue, "a", BACK, "", PICTURES, 24, "u") == queue
+
+
+def test_the_back_of_a_row_that_is_done() -> None:
+    queue = q.confirm(sent(row()), "a", "item", 20)
+    with refused("scan_gone"):
+        q.add_photo(queue, "a", BACK, "", PICTURES, 21, "u")
+
+
+def test_a_row_waits_while_the_user_takes_the_back() -> None:
+    queue = q.wait_for_back(filled(row(hold=5)), "a", True, 4)
+    assert q.next_start(queue, 4) == q.BACK_SECONDS
+    assert q.next_start(queue, 4 + q.BACK_SECONDS) == 0
+    assert q.next_start(q.wait_for_back(queue, "a", False, 6), 6) == q.HOLD_SECONDS
+    assert q.next_start(q.add_photo(queue, "a", BACK, "", PICTURES, 6, "u"), 6) == 0
+    ready = q.answer(sent(row()), "r1", {"title": "Heat"}, 20)
+    assert q.wait_for_back(ready, "a", True, 21) == ready
+
+
+def test_a_photo_with_no_text_stays_if_the_ai_takes_only_text() -> None:
+    start = row(reader=ON_PHONE, texts={}, readings=(phone(),))
+    queue = q.add_photo(filled(start), "a", BACK, "", TEXT, 1, "u")
+    got = q.find(queue, "a")
+    assert (got.state, got.photos[-1]) == (q.READY, BACK)
+
+
+def test_a_photo_uses_the_permission_of_the_user_who_took_it() -> None:
+    ready = q.answer(sent(row()), "r1", {"title": "Heat"}, 20)
+    for queue in (filled(row()), ready):
+        queue = q.add_photo(queue, "a", BACK, "", PICTURES, 21, "other")
+        got = q.find(queue, "a")
+        assert (got.state, got.user_id) == (q.WAITING, "other")

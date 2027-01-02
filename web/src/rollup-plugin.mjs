@@ -17,6 +17,7 @@ import { gzipSync } from 'node:zlib';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MODULE = 'scan-kit-files';
+const LANG = '\0scan-kit-lang-';
 const TRIES = 4;
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
@@ -64,8 +65,18 @@ export async function load(asset, cacheDir, pause) {
 export function scanKitFiles({ cacheDir = 'node_modules/.cache/scan-kit' } = {}) {
   return {
     name: MODULE,
-    resolveId: (id) => (id === MODULE ? `\0${MODULE}` : null),
+    // The texts of the screens are JSON. They get a name with no ".json", so a companion can
+    // have a JSON plugin or none.
+    resolveId: {
+      order: 'pre',
+      handler(id, importer) {
+        if (id === MODULE) return `\0${MODULE}`;
+        const lang = /[\\/]screen[\\/]text\.ts$/.test(importer ?? '') && /^\.\/lang\/([\w-]+)\.json$/.exec(id);
+        return lang ? `${LANG}${lang[1]}` : null;
+      },
+    },
     async load(id) {
+      if (id.startsWith(LANG)) return `export default ${readFileSync(join(HERE, 'screen', 'lang', `${id.slice(LANG.length)}.json`), 'utf8')}`;
       if (id !== `\0${MODULE}`) return null;
       const assets = JSON.parse(readFileSync(join(HERE, 'assets.json'), 'utf8'));
       const urls = [];
