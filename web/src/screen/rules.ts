@@ -124,8 +124,8 @@ export function canTake({ reader, taking }: Pick<Flow, 'reader' | 'taking'>, cam
 }
 
 /** True if the camera must not look now, so that no picture comes that the user does not expect. */
-export function mustPause(flow: Pick<Flow, 'view' | 'typing' | 'asking' | 'held' | 'closed' | 'reader'>): boolean {
-  return flow.view === 'summary' || flow.typing !== null || flow.asking > 0 || flow.held || flow.closed || !!flow.reader.problem;
+export function mustPause(flow: Pick<Flow, 'view' | 'typing' | 'asking' | 'held' | 'away' | 'closed' | 'reader'>): boolean {
+  return flow.view === 'summary' || flow.typing !== null || flow.asking > 0 || flow.held || flow.away || flow.closed || !!flow.reader.problem;
 }
 
 // ── The buttons of a row ──
@@ -150,6 +150,7 @@ export function rowActs(row: ScanRow, { reader, since, phoneBusy, local }: RowFa
   const on = (is: boolean, ...acts: RowAct[]): RowAct[] => (is ? acts : []);
   // With a problem of the AI, nothing goes out before the user chooses the phone.
   if (local) return local === 'saving' ? [] : ['drop-local', ...on(!reader.problem, 'send-local')];
+  if (row.searching) return ['remove'];
   const ai = reader.ai && !reader.problem;
   const phone = on(row.photos.length > 0, 'phone');
   const back = on(ai && reader.pictures && !row.photos.some((p) => p.side === 'back'), 'back-side');
@@ -159,12 +160,14 @@ export function rowActs(row: ScanRow, { reader, since, phoneBusy, local }: RowFa
   if (held) return [...back, 'undo'];
   if (row.state === 'waiting') return [...back, ...phone, 'remove'];
   if (row.state === 'reading') return [...phone, 'stop', 'remove'];
-  if (row.state === 'failed') return [...phone, ...back, 'type', ...on(ai, 'again'), 'remove'];
+  // The user took another result, but the AI still works, and the other scans wait for it.
+  const stop = on(row.request_id !== null, 'stop');
+  if (row.state === 'failed') return [...stop, ...phone, ...back, 'type', ...on(ai, 'again'), 'remove'];
   const newest = on(row.later > 0, 'newest');
-  if (row.item_id) return [...newest, 'compare', 'remove'];
+  if (row.item_id) return [...stop, ...newest, 'compare', 'remove'];
   // The phone has read it, or the AI gave an error. The user can ask the AI with a tap.
   const ask = on(ai && (!!row.note || row.by === 'phone'), 'again');
-  return [...newest, ...(row.certainty < SURE ? back : []), ...ask, 'type', 'confirm', 'remove'];
+  return [...stop, ...newest, ...(row.certainty < SURE ? back : []), ...ask, 'type', 'confirm', 'remove'];
 }
 
 // ── The scan: what the screen knows, and what comes next ──
@@ -184,6 +187,8 @@ export interface Flow {
   asking: number;
   /** The companion shows something in front of the scan. */
   held: boolean;
+  /** The screen is kept, and it is not on the page. */
+  away: boolean;
   aim: Aim;
   /** The picture that the camera takes now after a tap. */
   taking: { back: string | null; reader: string; cancelled: boolean } | null;
@@ -224,6 +229,7 @@ export type ScanEvent =
   | { on: 'ask' }
   | { on: 'answer' }
   | { on: 'pause'; held: boolean }
+  | { on: 'away'; away: boolean }
   | { on: 'auto'; to: boolean }
   /** A tap on a button of a row, for 1 command. */
   | { on: 'command'; key: string; command: ScanCommand }
@@ -232,7 +238,7 @@ export type ScanEvent =
   | { on: 'close' };
 
 export const newFlow = (reader: ScanReader, rows: readonly string[], auto: boolean, side: Side): Flow => ({
-  reader, rows, auto, autoSaved: auto, view: 'camera', typing: null, asking: 0, held: false, aim: { side, back: null }, taking: null, locals: new Map(), busy: new Set(), closed: false,
+  reader, rows, auto, autoSaved: auto, view: 'camera', typing: null, asking: 0, held: false, away: false, aim: { side, back: null }, taking: null, locals: new Map(), busy: new Set(), closed: false,
 });
 
 /** The scans that are lost if the user leaves now, with the picture that the camera takes. */
@@ -264,10 +270,29 @@ function aimAt(flow: Flow, { aim, send }: Turn): Step {
   return { flow: { ...flow, aim }, send: orders };
 }
 
-/** Keep a new scan on the page until the companion has it. */
+const keyOf = (command: NewScan): string => `new:${localId(command)}`;
+
+/**
+ * Keep a new scan on the page until the companion has it.
+ *
+ * The companion keeps 1 back for a row, and the last one that comes wins. So the page sends 1 at
+ * a time, and a new back takes the place of an older one that is not on its way.
+ */
 function add(flow: Flow, command: NewScan, url: string, changed = false): Step {
-  const next = { ...flow, locals: keep(flow.locals, command, url, changed ? 'changed' : 'saving') };
-  return changed ? only(next) : order(next, `new:${localId(command)}`, command);
+  const backs = command.do === 'add_photo' ? backsOf(flow, command.id).map((l) => l.command) : [];
+  const old = backs.filter((c) => !flow.busy.has(keyOf(c)));
+  const locals = drop(flow.locals, old.map(localId).filter((id) => id !== localId(command)));
+  const next = { ...flow, locals: keep(locals, command, url, changed ? 'changed' : 'saving') };
+  return changed || old.length < backs.length ? only(next) : order(next, keyOf(command), command);
+}
+
+/** A back is saved, or not. Then the newer one that waited for that goes out. */
+function afterBack(before: Flow, row: string, id: string, ok: boolean): Step {
+  const newer = backsOf(before, row).find((l) => localId(l.command) !== id);
+  const flow = newer && !ok ? { ...before, locals: drop(before.locals, [id]) } : before;
+  if (newer?.state === 'saving') return order(flow, keyOf(newer.command), newer.command);
+  // The user takes this back again, and the word for that did not go out yet.
+  return { flow, send: flow.aim.back?.id === row ? wait(flow, row) : [] };
 }
 
 function shot(before: Flow, { id, shot: made, url, auto }: Extract<ScanEvent, { on: 'shot' }>): Step {
@@ -288,10 +313,17 @@ function shot(before: Flow, { id, shot: made, url, auto }: Extract<ScanEvent, { 
   return changed ? { ...step, say: { key: 'row.reader_changed' } } : step;
 }
 
+/** Only a back can wait for another one. It was for the reader that the user saw, so with a new
+ * reader it needs a tap. */
+function holdBacks({ locals, busy }: Flow): Locals {
+  const waits = ({ command, state }: Local): boolean => state === 'saving' && !busy.has(keyOf(command));
+  return new Map([...locals].map(([id, local]) => [id, waits(local) ? { ...local, state: 'changed' } : local]));
+}
+
 function update(before: Flow, { reader, rows, auto }: Extract<ScanEvent, { on: 'update' }>): Step {
   const there = new Set(rows);
   const typing = before.typing && !there.has(before.typing) ? null : before.typing;
-  const flow = { ...before, reader, rows, typing, auto: before.busy.has('auto') ? before.auto : auto, autoSaved: auto, locals: drop(before.locals, rows) };
+  const flow = { ...before, reader, rows, typing, auto: before.busy.has('auto') ? before.auto : auto, autoSaved: auto, locals: drop(readerKey(reader) === readerKey(before.reader) ? before.locals : holdBacks(before), rows) };
   const { back } = flow.aim;
   if (!back || there.has(back.id)) return only(flow);
   // If its photo is on the way, `shot` says it.
@@ -336,8 +368,7 @@ export function step(flow: Flow, event: ScanEvent): Step {
     case 'sent': {
       const next = sentOne(flow, event);
       const { command } = event.order;
-      // The user takes this back again, and the word for that did not go out yet.
-      return { flow: next, send: command.do === 'add_photo' && next.aim.back?.id === command.id ? wait(next, command.id) : [] };
+      return command.do === 'add_photo' ? afterBack(next, command.id, localId(command), event.ok) : only(next);
     }
     case 'side': return aimAt(flow, pickSide(flow.aim, event.side));
     case 'back': return aimAt({ ...flow, view: 'camera' }, startBack(flow.aim, event.id));
@@ -358,6 +389,7 @@ export function step(flow: Flow, event: ScanEvent): Step {
     case 'ask': return only({ ...flow, asking: flow.asking + 1 });
     case 'answer': return only({ ...flow, asking: flow.asking - 1 });
     case 'pause': return only({ ...flow, held: event.held });
+    case 'away': return only({ ...flow, away: event.away });
     case 'auto': return flow.busy.has('auto') ? only(flow) : order({ ...flow, auto: event.to }, 'auto', { do: 'auto', on: event.to });
     case 'command': return order(flow, event.key, event.command);
     case 'drop': return dropOne(flow, event.id);

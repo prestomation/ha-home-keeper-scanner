@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.0b3
+
+### Added
+
+- **Title search.** A companion can look for the record of a title before you confirm the scan. The row says that it waits.
+- **Photos read on your phone.** Your phone can read the stored photos of an item again, with no camera and no AI.
+- **Ukrainian.** The scan screens have 17 languages.
+
+### Changed
+
+- **Scan that you left.** A companion can keep the scan screen while you are on another page, so a photo that is not saved stays.
+- **Names of settings.** Each setting and switch has a name that says what it is, such as "Scan method" and "Automatic pictures".
+
+### Fixed
+
+- **Stop after another result.** You can stop the AI on a scan that your phone read in the meantime. Before, the next scans waited for that AI.
+- **New photo of the back.** The newest photo of the back stays, also if an older one is saved late or after "Try again".
+- **Text reader with no answer.** The screen says after 2 minutes that the text reader stopped. Before, it waited with no end.
+- **Back of a case.** A scan no longer waits 60 seconds for a second photo of the back that you cancelled.
+- **Old note.** "No title was found." goes away when a second reading finds a title.
+- **Size of small photos.** The settings no longer show 0 MB when there is a photo.
+- **Words of the screens.** Corrected texts in Chinese, Czech, Polish, Portuguese and Russian.
+
 ## 0.1.0b2
 
 ### Added

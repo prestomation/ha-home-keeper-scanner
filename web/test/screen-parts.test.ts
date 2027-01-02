@@ -89,6 +89,10 @@ describe('a row', () => {
     expect(subText(row({ state: 'reading', passed: 80, left: 5 }), view({ since: 6 }))).toBe('Reading for 1 min 26 s.');
     expect(subText(row({ state: 'failed', note: 'scan_ai_failed' }), view())).toBe('The AI gave an error.');
     expect(subText(row({ fields: { title: 'Heat', format: 'DVD', year: 1995 }, note: 'scan_stopped' }), view())).toBe('DVD · 1995. The reading was stopped.');
+    // The phone gave this result, and the AI still has a request.
+    const both = row({ fields: { title: 'Heat', year: 1995 }, by: 'phone', request_id: 'q1', passed: 60 });
+    expect(subText(both, view({ since: 5 }))).toBe('1995. Reading for 1 min 5 s.');
+    expect(acts(both)).toContain('stop');
     expect(subText(row(), view({ phoneBusy: true }))).toBe('This phone reads the photo');
     expect(subText(row(), view({ local: 'unsaved' }))).toBe('Not saved. Is Home Assistant connected?');
   });
@@ -106,6 +110,9 @@ describe('a row', () => {
     const ids = (r: ScanRow): unknown[] => [...el(rowHtml(r, view())).querySelectorAll<HTMLElement>('[data-choice]')].map((b) => b.dataset.choice);
     expect(ids(row({ choices: choicesOf }))).toEqual(['c2', 'c3', 'c4']);
     expect(ids(row({ choices: choicesOf, state: 'reading' }))).toEqual([]);
+    // The companion looks for the record of the title, and each choice is a confirm.
+    const searching = row({ choices: choicesOf, searching: true });
+    expect([ids(searching), acts(searching), tag(searching)]).toEqual([[], ['remove'], 'Reading']);
     expect(rowTitle(say, row({ choices: choicesOf }))).toBe('T1');
     expect(rowTitle(say, row({ fields: {} }))).toBe('New scan');
   });
@@ -251,6 +258,7 @@ describe('ScanSettings', () => {
     const { element } = make();
     expect(element.textContent).toContain('Used now: this phone. The chosen AI is no longer in Home Assistant.');
     expect(element.textContent).toContain('2 photos, 0.4 MB');
+    expect(make({}, { photos: { count: 1, bytes: 9_000 } }).element.textContent).toContain('1 photo, 0.1 MB');
     expect(element.textContent).toContain('1 item was read on this phone.');
     expect(element.querySelector('select')?.value).toBe('ai_task.gone');
     expect(element.querySelectorAll('[onerror]')).toHaveLength(0);

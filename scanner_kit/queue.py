@@ -211,6 +211,11 @@ def add(queue: Queue, row: Row) -> Queue:
     return replace(queue, rows=(*queue.rows, clean))
 
 
+def knows(queue: Queue, row_id: str) -> bool:
+    """True if the row is there, or if the user confirmed or deleted it."""
+    return row_id in queue.ended or any(row.id == row_id for row in queue.rows)
+
+
 def scan(
     queue: Queue,
     row: Row,
@@ -228,7 +233,7 @@ def scan(
     browser can send the same scan again, so the same id changes nothing. That is also
     true after the user removed or confirmed it.
     """
-    if row.id in queue.ended or any(old.id == row.id for old in queue.rows):
+    if knows(queue, row.id):
         return queue
     if text and row.photos:
         row = replace(row, texts={row.photos[0].side: text})
@@ -388,7 +393,9 @@ def read_on_phone(
         return _put(queue, row)
     reading = Reading(by=BY_PHONE, at=now, fields=_with_typed(row, fields))
     readings = (*row.readings, reading)
-    note = row.note if row.state == FAILED else ""
+    # An error of the AI stays on the screen, but there is a title now.
+    keep = row.state == FAILED and row.note != "scan_no_title"
+    note = row.note if keep else ""
     return _put(
         queue,
         replace(

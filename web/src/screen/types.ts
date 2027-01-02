@@ -12,7 +12,7 @@ export interface ScanReader {
   name: string;
   /** The AI gets the photos. Else it gets the text that the phone read. */
   pictures: boolean;
-  /** Why "Scan with: AI" cannot work now, as a text key, or empty. */
+  /** Why "Scan method: AI" cannot work now, as a text key, or empty. */
   problem: string;
   /** Why the phone reads, as a text key, or empty. */
   why: string;
@@ -49,6 +49,8 @@ export interface ScanRow {
   later: number;
   /** The possible titles of a new item, the best first. The id also names the result. */
   choices?: ScanChoice[];
+  /** The companion looks for the title. The row does not change under a tap after it. */
+  searching?: boolean;
 }
 
 /** An item that this scan added. */

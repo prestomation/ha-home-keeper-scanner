@@ -1,6 +1,6 @@
 """Which reader does a scan use? Pure rules.
 
-An admin sets "Scan with" to Automatic, AI or On this phone. Automatic uses the AI
+An admin sets "Scan method" to Automatic, AI or On this phone. Automatic uses the AI
 entity that the home chose in Home Assistant, if it can be used now. The screen shows
 the name of the reader before the first picture.
 """
@@ -13,7 +13,7 @@ from dataclasses import dataclass
 AUTOMATIC = "automatic"
 AI = "ai"
 PHONE = "phone"
-#: The values of the setting "Scan with". The first is the default.
+#: The values of the setting "Scan method". The first is the default.
 SETTINGS = (AUTOMATIC, AI, PHONE)
 
 #: ``AITaskEntityFeature`` of Home Assistant.

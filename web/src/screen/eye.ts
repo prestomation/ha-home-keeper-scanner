@@ -145,10 +145,8 @@ export class Eye {
   async read(image: ImageBitmap, options: OcrOptions): Promise<OcrResult> {
     const { reader } = this;
     if (!reader) throw new Error('No reader');
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('No answer')), READ_MS)));
     try {
-      return await Promise.race([reader.read(image, options), late]);
+      return await readInTime(reader, image, options);
     } catch (err) {
       if (this.reader === reader) {
         this.reader = null;
@@ -157,8 +155,6 @@ export class Eye {
         this.events.lost();
       }
       throw err;
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -210,11 +206,30 @@ export class Eye {
   }
 }
 
+export type Read = (image: ImageBitmap, options: OcrOptions) => Promise<OcrResult>;
+
+/** Read a picture. It rejects if there is no answer in time. */
+export async function readInTime(reader: TextReader, image: ImageBitmap, options: OcrOptions): Promise<OcrResult> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('No answer')), READ_MS)));
+  try {
+    return await Promise.race([reader.read(image, options), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The text of each photo, and the titles that it can have. */
+export interface PhotoText {
+  texts: Partial<Record<Side, string>>;
+  titles: string[];
+}
+
 /** Read stored photos again with `Eye.read`. The titles come from the front of the item if they can. */
 export async function readPhotos(
-  read: (image: ImageBitmap, options: OcrOptions) => Promise<OcrResult>,
+  read: Read,
   photos: Array<{ side: Side; photo: Blob }>,
-): Promise<{ texts: Partial<Record<Side, string>>; titles: string[] }> {
+): Promise<PhotoText> {
   const texts: Partial<Record<Side, string>> = {};
   const titles: string[] = [];
   const order: Side[] = ['cover', 'spine', 'back'];

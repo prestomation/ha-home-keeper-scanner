@@ -40,7 +40,8 @@ export function usedNow(say: Say, reader: ScanReader): string {
 
 /** "0.4", "54". The language decides the sign between the digits. */
 function megabytes(bytes: number, language?: string): string {
-  const mb = bytes / 1e6;
+  // A small photo is not "0 MB".
+  const mb = bytes && Math.max(bytes / 1e6, 0.1);
   return new Intl.NumberFormat(language, { maximumFractionDigits: mb < 10 ? 1 : 0 }).format(mb);
 }
 
