@@ -1,0 +1,6 @@
+# mutmut 3.7.0 reads a private name of pytest that pytest 9 does not have.
+pytest<9
+hypothesis==6.179.0
+mutmut==3.7.0
+mypy==2.5.0
+ruff==0.17.8
