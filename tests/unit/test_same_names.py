@@ -25,7 +25,7 @@ def notes() -> set[str]:
             id(arg)
             for node in nodes
             if isinstance(node, ast.Call)
-            and getattr(node.func, "id", "") == "QueueError"
+            and ast.unparse(node.func).endswith("QueueError")
             for arg in node.args
         }
         found |= {
