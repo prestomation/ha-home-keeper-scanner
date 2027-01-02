@@ -798,4 +798,35 @@ describe('a scan that the user left', () => {
     expect([screen.unsaved, gum.mock.calls.length]).toEqual([1, 2]);
     expect(reader.read.mock.calls.length).toBeGreaterThan(reads);
   });
+  it('has 1 clock after each open', async () => {
+    await open(state({ auto: false }));
+    const timers = vi.getTimerCount();
+    await screen.open();
+    expect(vi.getTimerCount()).toBe(timers);
+  });
+  it('takes no picture from a reading that ends after the user left', async () => {
+    await open(state({ auto: false }));
+    let ok: (r: OcrResult) => void = () => undefined;
+    reader.read.mockImplementation(() => new Promise((done) => (ok = done)));
+    screen.update(state());
+    await settle(1000);
+    const seen = $('.hks-chip').textContent;
+    screen.park();
+    ok({ ...OCR, lines: [{ ...OCR.lines[0], text: 'RONIN' }] });
+    await settle(1000);
+    expect($('.hks-chip').textContent).toBe(seen);
+    expect(sent.filter((c) => c.do === 'add')).toEqual([]);
+  });
+  it('still waits after open, if the companion has something in front of it', async () => {
+    await open(state());
+    screen.pause(true);
+    screen.park();
+    reader.read.mockClear();
+    await screen.open();
+    await settle(3000);
+    expect(reader.read).not.toHaveBeenCalled();
+    screen.pause(false);
+    await settle(3000);
+    expect(reader.read).toHaveBeenCalled();
+  });
 });

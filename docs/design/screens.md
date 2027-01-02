@@ -63,10 +63,15 @@ because a title on a cover is data.
 
 - Put `scanStyles` in the page or in the shadow root 1 time, and give the parent of the screen the
   class `PAGE_CLASS`.
-- Call `open` 1 time and `close` when the user leaves the page. `close` stops the camera.
+- Call `open` when the screen is on the page, and `close` when the user leaves. `close` stops the
+  camera.
 - Before `close`, look at `unsaved`, also when the user leaves by the sidebar. It is the number of
   scans that are only on this page, and `close` loses them. If it is not 0, ask the user, or keep
-  the screen and put its `element` back later.
+  the screen: call `park`, which stops the camera, and call `open` again when `element` is back.
+- Set `searching` in a row while you look for the record of its title. The user can then only remove
+  the row. Give the search a limit of some seconds.
+- To read items again with the phone as the reader, give their rows to a `PhoneReader`. Call its
+  `close` when the user leaves. The row still needs the text and the titles from `done`.
 - Call `pause(true)` before something comes in front of the screen, and `pause(false)` after it.
 - For `add`, make the row with the id of the command. The same id again is the same scan. Put the
   titles of the phone in a first reading, so the row has a result if the AI fails. The row then

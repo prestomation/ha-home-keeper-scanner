@@ -46,6 +46,7 @@ export class PhoneReader {
 
   /** Read these rows too. A row that is in the line already is read 1 time. */
   async read(rows: Photos[]): Promise<void> {
+    if (this.closed) return;
     this.line.push(...rows.filter((row) => !this.has(row.id)));
     this.host.changed();
     if (this.running) return;
@@ -70,8 +71,9 @@ export class PhoneReader {
         lost = this.line.map(({ id }) => id);
         this.reader = await this.start();
         lost = [row.id];
+        if (this.closed) return this.stop();
       }
-      const result = await readStored((image, options) => this.ask(image, options), this.host.photo, row.photos);
+      const result = await readStored((image, options) => this.ask(image, options), (file) => this.host.photo(file), row.photos);
       if (!this.closed) await this.host.done(row.id, result);
     } catch (error) {
       if (!this.closed) this.host.failed(lost, error);

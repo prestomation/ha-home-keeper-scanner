@@ -106,6 +106,9 @@ describe('a row', () => {
     const ids = (r: ScanRow): unknown[] => [...el(rowHtml(r, view())).querySelectorAll<HTMLElement>('[data-choice]')].map((b) => b.dataset.choice);
     expect(ids(row({ choices: choicesOf }))).toEqual(['c2', 'c3', 'c4']);
     expect(ids(row({ choices: choicesOf, state: 'reading' }))).toEqual([]);
+    // The companion looks for the record of the title, and each choice is a confirm.
+    const searching = row({ choices: choicesOf, searching: true });
+    expect([ids(searching), acts(searching), tag(searching)]).toEqual([[], ['remove'], 'Reading']);
     expect(rowTitle(say, row({ choices: choicesOf }))).toBe('T1');
     expect(rowTitle(say, row({ fields: {} }))).toBe('New scan');
   });

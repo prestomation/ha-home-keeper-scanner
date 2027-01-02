@@ -64,6 +64,29 @@ describe('PhoneReader', () => {
     expect(t.phone.has('c')).toBe(false);
   });
 
+  it('works with a host that is a class, and tells it each step', async () => {
+    const steps: boolean[][] = [];
+    class Host implements PhoneReaderHost {
+      base = '/class/';
+      async photo(file: string): Promise<string> {
+        return this.base + file;
+      }
+      async done(): Promise<void> {
+        this.base = '/next/';
+      }
+      failed = vi.fn();
+      changed(): void {
+        steps.push(['a', 'b'].map((id) => phone.has(id)));
+      }
+    }
+    const host = new Host();
+    const phone = new PhoneReader(host, async () => ({ read: async () => answer('HEAT') as never, close: () => undefined }));
+    await phone.read([row('a'), row('b')]);
+    expect(fetched.mock.calls.flat()).toEqual(['/class/a.jpg', '/next/b.jpg']);
+    expect(host.failed).not.toHaveBeenCalled();
+    expect(steps).toEqual([[true, true], [false, true], [false, false]]);
+  });
+
   it('goes on with a new reader after a reading that fails, or that takes too long', async () => {
     vi.useFakeTimers();
     const t = make();
@@ -128,10 +151,14 @@ describe('PhoneReader', () => {
     void t.phone.read([row('a')]);
     await flush();
     t.phone.close();
-    ready({ read: async () => answer('HEAT') as never, close });
+    const read = vi.fn(async () => answer('HEAT') as never);
+    ready({ read, close });
     await flush();
     expect(close).toHaveBeenCalled();
-    expect(t.got).toEqual([]);
+    expect(fetched).not.toHaveBeenCalled();
+    // It stays closed.
+    await t.phone.read([row('b')]);
+    expect([t.got, t.lost, t.phone.has('b'), read.mock.calls]).toEqual([[], [], false, []]);
   });
 
   it('gives each row 1 result, whatever fails', async () => {

@@ -172,7 +172,7 @@ describe('the camera', () => {
   it('looks at nothing while the user does something else', () => {
     const none = rules.newFlow(PHONE, [], true, 'spine');
     expect(rules.mustPause(none)).toBe(false);
-    for (const one of [{ view: 'summary' as const }, { typing: '' }, { typing: 'a' }, { asking: 1 }, { held: true }, { closed: true }, { reader: { ...PHONE, problem: 'ai_gone' } }]) {
+    for (const one of [{ view: 'summary' as const }, { typing: '' }, { typing: 'a' }, { asking: 1 }, { held: true }, { away: true }, { closed: true }, { reader: { ...PHONE, problem: 'ai_gone' } }]) {
       expect(rules.mustPause({ ...none, ...one }), JSON.stringify(one)).toBe(true);
     }
   });
@@ -254,6 +254,7 @@ describe('a scan', () => {
     field: string | null = null;
     view: rules.Flow['view'] = 'camera';
     held = false;
+    away = false;
     switchedTo = true;
     ids = 0;
     /** The row of each back that the camera made. */
@@ -302,6 +303,7 @@ describe('a scan', () => {
       if (event.on === 'show') [this.view, this.field] = [event.view, null];
       if (event.on === 'back') this.view = 'camera';
       if (event.on === 'pause') this.held = event.held;
+      if (event.on === 'away') this.away = event.away;
       if (event.on === 'title' && !event.id) {
         this.field = null;
         this.open.add(event.newId);
@@ -325,7 +327,7 @@ describe('a scan', () => {
       expect([...flow.locals.keys()].sort(), 'the scans on the page').toEqual([...this.open].sort());
       expect(rules.lostIfLeft(flow)).toBe(this.open.size + (taking && !taking.cancelled ? 1 : 0));
       // No picture comes while the user does something else.
-      const other = this.field !== null || this.questions.length > 0 || this.view === 'summary' || this.held || !!flow.reader.problem;
+      const other = this.field !== null || this.questions.length > 0 || this.view === 'summary' || this.held || this.away || !!flow.reader.problem;
       expect(rules.mustPause(flow), 'the camera looks').toBe(other);
       if (flow.typing) expect(flow.rows).toContain(flow.typing);
       if (flow.aim.back) expect(flow.rows).toContain(flow.aim.back.id);
@@ -445,6 +447,7 @@ describe('a scan', () => {
     fc.constant(step('new title', always, (w) => w.do({ on: 'type', id: '' }))),
     fc.boolean().map((save) => step(`field ${save}`, (w) => w.flow.typing !== null, (w) => (save ? w.do({ on: 'title', id: w.flow.typing ?? '', title: 'x', newId: `t${++w.ids}` }) : w.do({ on: 'type', id: null })))),
     fc.boolean().map((held) => step(`held ${held}`, always, (w) => w.do({ on: 'pause', held }))),
+    fc.boolean().map((away) => step(`away ${away}`, always, (w) => w.do({ on: 'away', away }))),
     fc.boolean().map((to) => step(`auto ${to}`, always, (w) => w.do({ on: 'auto', to }))),
     // The AI answers 1 row, or gives an error.
     fc.tuple(n, fc.constantFrom('ready', 'failed', 'later')).map(([i, end]) => step(`AI ${i} ${end}`, always, (w) => {
@@ -518,7 +521,7 @@ describe('a scan', () => {
       for (const row of w.rows.values()) row.back = 0;
       w.lost.clear();
       w.open.clear();
-      [w.questions, w.field, w.view, w.held] = [[], null, 'camera', false];
+      [w.questions, w.field, w.view, w.held, w.away] = [[], null, 'camera', false, false];
       w.seen = { at: w.now, rows: new Map(w.rows) };
       w.flow = rules.newFlow(w.reader, [...w.rows.keys()], w.auto, 'spine');
       w.check();

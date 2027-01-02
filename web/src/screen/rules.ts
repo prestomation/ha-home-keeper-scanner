@@ -124,8 +124,8 @@ export function canTake({ reader, taking }: Pick<Flow, 'reader' | 'taking'>, cam
 }
 
 /** True if the camera must not look now, so that no picture comes that the user does not expect. */
-export function mustPause(flow: Pick<Flow, 'view' | 'typing' | 'asking' | 'held' | 'closed' | 'reader'>): boolean {
-  return flow.view === 'summary' || flow.typing !== null || flow.asking > 0 || flow.held || flow.closed || !!flow.reader.problem;
+export function mustPause(flow: Pick<Flow, 'view' | 'typing' | 'asking' | 'held' | 'away' | 'closed' | 'reader'>): boolean {
+  return flow.view === 'summary' || flow.typing !== null || flow.asking > 0 || flow.held || flow.away || flow.closed || !!flow.reader.problem;
 }
 
 // ── The buttons of a row ──
@@ -185,6 +185,8 @@ export interface Flow {
   asking: number;
   /** The companion shows something in front of the scan. */
   held: boolean;
+  /** The screen is kept, and it is not on the page. */
+  away: boolean;
   aim: Aim;
   /** The picture that the camera takes now after a tap. */
   taking: { back: string | null; reader: string; cancelled: boolean } | null;
@@ -225,6 +227,7 @@ export type ScanEvent =
   | { on: 'ask' }
   | { on: 'answer' }
   | { on: 'pause'; held: boolean }
+  | { on: 'away'; away: boolean }
   | { on: 'auto'; to: boolean }
   /** A tap on a button of a row, for 1 command. */
   | { on: 'command'; key: string; command: ScanCommand }
@@ -233,7 +236,7 @@ export type ScanEvent =
   | { on: 'close' };
 
 export const newFlow = (reader: ScanReader, rows: readonly string[], auto: boolean, side: Side): Flow => ({
-  reader, rows, auto, autoSaved: auto, view: 'camera', typing: null, asking: 0, held: false, aim: { side, back: null }, taking: null, locals: new Map(), busy: new Set(), closed: false,
+  reader, rows, auto, autoSaved: auto, view: 'camera', typing: null, asking: 0, held: false, away: false, aim: { side, back: null }, taking: null, locals: new Map(), busy: new Set(), closed: false,
 });
 
 /** The scans that are lost if the user leaves now, with the picture that the camera takes. */
@@ -359,6 +362,7 @@ export function step(flow: Flow, event: ScanEvent): Step {
     case 'ask': return only({ ...flow, asking: flow.asking + 1 });
     case 'answer': return only({ ...flow, asking: flow.asking - 1 });
     case 'pause': return only({ ...flow, held: event.held });
+    case 'away': return only({ ...flow, away: event.away });
     case 'auto': return flow.busy.has('auto') ? only(flow) : order({ ...flow, auto: event.to }, 'auto', { do: 'auto', on: event.to });
     case 'command': return order(flow, event.key, event.command);
     case 'drop': return dropOne(flow, event.id);

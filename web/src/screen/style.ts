@@ -64,6 +64,8 @@ export const scanStyles = `
 .hks-seg { flex-shrink: 0; }
 .hks-seg button { min-height: 40px; padding: 4px 12px; border: 0; background: none; color: var(--hks-link); font-weight: 500; }
 .hks-seg button[aria-checked=true] { background: var(--hks-soft); color: var(--hks-ink); box-shadow: inset 0 0 0 1px var(--hks-blue); }
+.hks-seg button:first-child { border-radius: 19px 0 0 19px; }
+.hks-seg button:last-child { border-radius: 0 19px 19px 0; }
 .hks-seg button:focus-visible { outline-offset: -3px; border-radius: 20px; }
 .hks-btn { min-height: 40px; padding: 6px 16px; border: 0; border-radius: 20px; background: var(--hks-soft); font-weight: 500; }
 .hks-btn.primary { background: var(--hks-blue); color: var(--text-primary-color, #fff); }
@@ -105,6 +107,7 @@ export const scanStyles = `
 .hks-compare input { width: 22px; height: 22px; margin: 2px 0; accent-color: var(--hks-blue); }
 .hks-hand { margin-top: 4px; padding: 1px 8px; border-radius: 8px; background: var(--hks-warn); color: inherit !important; width: fit-content; }
 .hks-set { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 14px 16px; border-bottom: 1px solid var(--hks-line); }
+.hks-set:last-of-type { border-bottom: 0; }
 .hks-set > div:first-child { flex: 1 1 220px; }
 .hks-set select { max-width: 100%; min-height: 44px; padding: 6px 10px; border: 1px solid var(--hks-dim); border-radius: 8px; background: var(--hks-card); }
 .hks-settings .hks-say { padding: 0 16px; }

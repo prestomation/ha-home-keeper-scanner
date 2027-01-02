@@ -54,8 +54,8 @@ function tag(row: ScanRow, v: RowView): string {
       : row.searching
         ? ['reading', 'wait']
         : row.state === 'ready' && isUnsure(row)
-        ? ['not_sure', 'warn']
-        : { waiting: ['waiting', 'wait'], reading: ['reading', 'wait'], ready: ['ready', 'ok'], failed: ['failed', 'bad'] }[row.state];
+          ? ['not_sure', 'warn']
+          : { waiting: ['waiting', 'wait'], reading: ['reading', 'wait'], ready: ['ready', 'ok'], failed: ['failed', 'bad'] }[row.state];
   return `<span class="hks-tag ${look}">${esc(v.say(`row.${key}`))}</span>`;
 }
 
