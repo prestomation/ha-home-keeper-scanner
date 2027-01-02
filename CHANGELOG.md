@@ -14,8 +14,10 @@
 
 ### Fixed
 
+- **Back of a case.** A scan no longer waits 60 seconds for a second photo of the back that you cancelled.
 - **Old note.** "No title was found." goes away when a second reading finds a title.
 - **Size of small photos.** The settings no longer show 0 MB when there is a photo.
+- **Words of the screens.** Corrected texts in Chinese, Czech, Polish, Portuguese and Russian.
 
 ## 0.1.0b2
 

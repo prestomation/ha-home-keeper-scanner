@@ -101,7 +101,7 @@
   "row.passed": "Odczyt trwa {time}.",
   "row.passed_left": "Odczyt trwa {time}. Jeszcze około {left}.",
   "row.phone_reads": "Ten telefon odczytuje zdjęcie",
-  "row.reader_changed": "Czytnik się zmienił. Sprawdź jego nazwę i spróbuj ponownie.",
+  "row.reader_changed": "Sposób odczytu się zmienił. Sprawdź jego nazwę i spróbuj ponownie.",
   "row.reading": "Odczyt",
   "row.ready": "Gotowe do potwierdzenia",
   "row.saving": "Zapisywanie",

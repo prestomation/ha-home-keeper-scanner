@@ -97,7 +97,7 @@
   "row.passed": "Čtení trvá {time}.",
   "row.passed_left": "Čtení trvá {time}. Ještě asi {left}.",
   "row.phone_reads": "Tento telefon čte fotku",
-  "row.reader_changed": "Čtečka se změnila. Zkontrolujte její název a zkuste to znovu.",
+  "row.reader_changed": "Způsob čtení se změnil. Zkontrolujte jeho název a zkuste to znovu.",
   "row.reading": "Čtení",
   "row.ready": "Připraveno k potvrzení",
   "row.saving": "Ukládání",
