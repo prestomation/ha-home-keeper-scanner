@@ -73,7 +73,13 @@ certainty, and comes before the sure ones in the summary. `view.rows` gives the 
 choices of the row, and `view.chosen` gives the title of the one that the user took.
 
 **A new scan.** `queue.scan` adds a row with 1 photo or with a typed title, so each companion has the
-same rules. The phone reads if the AI takes only text and there is none.
+same rules. The phone reads if the AI takes only text and there is none. The browser can send a scan
+again after the user removed or confirmed it. The queue remembers the ids of the newest 200 rows that
+are gone (`Queue.ended`), so that copy makes no row.
+
+**Delete a photo.** `queue.remove`, `queue.expire` and `queue.add_photo` return the files to delete.
+They never return a file that another row names, or a file of an item. `queue.used_files` gives the
+files that the rows name.
 
 **A typed title.** `queue.type_title` adds a sure reading. A later answer of an AI, or a later
 reading of the phone, keeps that title and adds only the other fields.
@@ -81,6 +87,9 @@ reading of the phone, keeps that title and adds only the other fields.
 **Count a reading.** `frames.FrameGate` gives a text when 2 readings agree. Numbers must be the
 same, also as words, so "Season Two" counts after "Season One". "Aliens" after "Alien" looks like
 a wrong letter, so the user takes it with the camera button.
+
+**A choice.** Its id has a mark of the whole reading, and not its place, which can change. A tap on an
+old screen thus gives the title that the user saw, or the error `scan_changed`.
 
 **Store.** `store.py` turns the queue into JSON for the storage of the companion. It refuses a
 queue of a newer format. A damaged row does not stop the others.

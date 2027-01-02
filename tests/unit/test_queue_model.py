@@ -213,6 +213,12 @@ class Scans(RuleBasedStateMachine):
         assert after is not None
         assert after.reading == row.readings[index]
 
+    @rule(row_id=rows, pick=st.integers(0, 3))
+    def look_and_type(self, row_id: str, pick: int) -> None:
+        """The user goes back to an older reading and types its title."""
+        self.look(row_id, pick)
+        self.type_title(row_id)
+
     @rule(row_id=rows, reader=readers)
     def try_again(self, row_id: str, reader: Reader) -> None:
         try:

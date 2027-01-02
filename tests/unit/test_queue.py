@@ -286,6 +286,9 @@ def test_an_answer_during_the_save_of_a_confirm() -> None:
     same = q.confirmed(queue, "a", "i1", 12, 1)
     assert same == q.confirm(queue, "a", "i1", 12)
     late = q.answer(queue, "r1", {"title": "Heat"}, 11)
+    assert q.find(late, "a").shown == 1
+    looked = q.show(late, "a", 0, 11)
+    assert q.find(q.confirmed(looked, "a", "i1", 12, 1), "a").shown == 1
     got = q.find(q.confirmed(late, "a", "i1", 12, 1), "a")
     assert (got.state, got.item_id, got.shown, got.changed) == (q.READY, "i1", 1, 12)
     assert q.confirmed(late, "a", "i1", 12, 2).rows == ()

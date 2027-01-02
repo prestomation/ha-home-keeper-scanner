@@ -245,12 +245,17 @@ function order(flow: Flow, key: string, command: ScanCommand): Step {
   return { flow: { ...flow, busy: new Set(flow.busy).add(key) }, send: [{ command, key }] };
 }
 
+/** True if the camera takes the back of this row now, or the page has it and the companion does not. */
+const backComes = ({ taking, locals }: Flow, row: string): boolean => (!!taking && !taking.cancelled && taking.back === row)
+  || [...locals.values()].some(({ command }) => command.do === 'add_photo' && command.id === row);
+
+/** The row can go to the AI now. If its back comes, that photo frees the row. An earlier word
+ * would let the row go with no back. */
+const free = (flow: Flow, row: string): Order[] => (backComes(flow, row) ? [] : [{ command: { do: 'wait_for_back', id: row, on: false }, key: '' }]);
+
 function aimAt(flow: Flow, { aim, send }: Turn): Step {
-  // The photo of this back is on its way, and it frees the row. An earlier word would let
-  // the row go to the AI with no back.
-  const coming = flow.taking && !flow.taking.cancelled ? flow.taking.back : null;
-  const now = send.filter((c) => !(c.do === 'wait_for_back' && !c.on && c.id === coming));
-  return { flow: { ...flow, aim }, send: now.map((command) => ({ command, key: '' })) };
+  const orders = send.flatMap((c) => (c.do === 'wait_for_back' && !c.on ? free(flow, c.id) : [{ command: c, key: '' }]));
+  return { flow: { ...flow, aim }, send: orders };
 }
 
 /** Keep a new scan on the page until the companion has it. */
@@ -305,11 +310,7 @@ function dropOne(before: Flow, id: string): Step {
   const command = before.locals.get(id)?.command;
   const flow = { ...before, locals: drop(before.locals, [id]) };
   if (command?.do !== 'add_photo' || !flow.rows.includes(command.id)) return only(flow);
-  const row = command.id;
-  const taking = flow.taking?.back === row && !flow.taking.cancelled;
-  const other = [...flow.locals.values()].some((l) => l.command.do === 'add_photo' && l.command.id === row);
-  if (taking || other || flow.aim.back?.id === row) return only(flow);
-  return { flow, send: [{ command: { do: 'wait_for_back', id: row, on: false }, key: '' }] };
+  return { flow, send: flow.aim.back?.id === command.id ? [] : free(flow, command.id) };
 }
 
 /** What comes after an event. This is the only place that decides it. */
@@ -321,10 +322,10 @@ export function step(flow: Flow, event: ScanEvent): Step {
     case 'shot': return shot(flow, event);
     case 'no_shot': {
       const back = flow.taking?.cancelled ? null : flow.taking?.back;
-      const next = only({ ...flow, taking: null });
+      const next = { ...flow, taking: null };
       // The user left this back, and the row waited for its photo.
-      if (back && flow.aim.back?.id !== back && flow.rows.includes(back)) next.send.push({ command: { do: 'wait_for_back', id: back, on: false }, key: '' });
-      return next;
+      const left = back && flow.aim.back?.id !== back && flow.rows.includes(back);
+      return { flow: next, send: left ? free(next, back) : [] };
     }
     case 'sent': return only(sentOne(flow, event));
     case 'side': return aimAt(flow, pickSide(flow.aim, event.side));
