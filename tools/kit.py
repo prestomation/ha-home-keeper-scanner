@@ -88,9 +88,16 @@ def update(root: Path, release: Path) -> str:
     for name, data in files.items():
         if sha256(data) != manifest["files"][name]:
             raise SystemExit(f"{name} is not the file that the release names")
-    targets = {_target(lock["folders"], name): data for name, data in files.items()}
-    if {name.partition("/")[0] for name in files} != set(lock["folders"]):
-        raise SystemExit("The release does not have all parts of the scanner")
+    # A companion with no screens yet takes only the Python part.
+    parts = {name.partition("/")[0] for name in files}
+    if not lock["folders"] or not set(lock["folders"]) <= parts:
+        raise SystemExit(f"{LOCK} names a part that the release does not have")
+    targets = {
+        _target(lock["folders"], name): data
+        for name, data in files.items()
+        if name.partition("/")[0] in lock["folders"]
+        or name.partition("/")[0] not in PARTS
+    }
     # Write all files first, so a full disk leaves the old copy as it was.
     with tempfile.TemporaryDirectory(dir=root) as temporary:
         new, old = Path(temporary, "new"), Path(temporary, "old")

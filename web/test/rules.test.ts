@@ -256,6 +256,8 @@ describe('a scan', () => {
     held = false;
     switchedTo = true;
     ids = 0;
+    /** The row of each back that the camera made. */
+    backs = new Map<string, string>();
     /** The rows that wait for a back, as the screen told it. */
     waits = new Set<string>();
 
@@ -273,6 +275,10 @@ describe('a scan', () => {
           const row = this.seen.rows.get(command.id);
           if (row?.state === 'waiting') expect(this.now, `${command.do} in the 5 seconds`).toBeGreaterThanOrEqual(row.hold);
         }
+        if (command.do === 'wait_for_back' && !command.on) {
+          const comes = [...this.open].some((id) => this.backs.get(id) === command.id) || (this.taking?.back === command.id && !this.taking.cancelled);
+          expect(comes, 'the row goes to the AI before its back').toBe(false);
+        }
         if (command.do === 'wait_for_back') this.waits[command.on ? 'add' : 'delete'](command.id);
         this.onTheWay.push(order);
       }
@@ -286,6 +292,7 @@ describe('a scan', () => {
       if (event.on === 'shot') {
         this.taken.push(event.id);
         const back = event.auto ? null : taking?.back;
+        if (back) this.backs.set(`back:${event.id}`, back);
         // Only the user, or a row that is gone, can make the screen drop a photo.
         if (!event.auto && taking?.cancelled) this.gone.add(event.id);
         else if (back && !rows.includes(back)) this.gone.add(event.id);
@@ -449,6 +456,20 @@ describe('a scan', () => {
       else if (act === 'stop') send({ do: 'stop', id, request_id: '' });
       else if (act === 'remove') w.ask({ row: id });
     })),
+    // The user is fast: the whole picture of a back, and then the same button again.
+    fc.tuple(n, fc.constantFrom('', 'cancel', 'take')).map(([i, then]) => step(`back ${i} ${then}`, (w) => w.flow.rows.length > 0 && !w.taking, (w) => {
+      const id = pick(w.flow.rows, i);
+      const look = (): boolean => {
+        if (rules.rowActs(w.shown(id), { reader: w.flow.reader, since: w.now - w.seen.at }).includes('back-side')) w.do({ on: 'back', id });
+        return w.flow.aim.back?.id === id;
+      };
+      if (!look() || !rules.canTake(w.flow, true, 'ready')) return;
+      w.do({ on: 'take' });
+      w.endTake(true);
+      if (!then || !look()) return;
+      if (then === 'take') w.do({ on: 'take' });
+      w.do({ on: 'cancel_back' });
+    })),
     fc.boolean().map((yes) => step(`answer ${yes}`, (w) => w.questions.length > 0, (w) => w.answer(yes))),
     fc.tuple(n, fc.boolean()).map(([i, drop]) => step(`unsaved ${i} ${drop}`, (w) => w.flow.locals.size > 0, (w) => {
       const id = pick([...w.flow.locals.keys()], i);
@@ -501,6 +522,21 @@ describe('a scan', () => {
     const made = go(done.flow, PHOTO);
     expect(made.send).toMatchObject([{ command: { do: 'add_photo', id: 'a', photo_id: 'p', side: 'back', text: 't', titles: ['T'] }, key: 'new:back:p' }]);
     expect(go(done.flow, { on: 'no_shot' }).send).toEqual([{ command: { do: 'wait_for_back', id: 'a', on: false }, key: '' }]);
+  });
+  it('does not free a row while its back is being saved', () => {
+    const saving = go(open, { on: 'back', id: 'a' }, { on: 'take' }, PHOTO);
+    // The user looks for the back again, and then does something else.
+    const again = go(saving.flow, { on: 'back', id: 'a' }).flow;
+    expect(go(again, { on: 'cancel_back' }).send).toEqual([]);
+    expect(go(again, { on: 'show', view: 'summary' }).send).toEqual([]);
+    expect(go(again, { on: 'back', id: 'b' }).send).toMatchObject([{ command: { id: 'b', on: true } }]);
+    expect(go(again, { on: 'take' }, { on: 'side', side: 'cover' }, { on: 'no_shot' }).send).toEqual([]);
+    // With an error, the photo stays on the page, and to drop it frees the row.
+    const failed = go(again, { on: 'cancel_back' }, { on: 'sent', order: saving.send[0], ok: false });
+    expect(go(failed.flow, { on: 'drop', id: 'back:p' }).send).toMatchObject([{ command: { do: 'wait_for_back', id: 'a', on: false } }]);
+    // The companion has it, so the next Cancel counts again.
+    const saved = go(saving.flow, { on: 'sent', order: saving.send[0], ok: true }, { on: 'back', id: 'a' }, { on: 'cancel_back' });
+    expect(saved.send).toMatchObject([{ command: { do: 'wait_for_back', id: 'a', on: false } }]);
   });
   it('does not end the back of another row', () => {
     const { flow, send } = go(open, { on: 'back', id: 'a' }, { on: 'take' }, { on: 'back', id: 'b' }, PHOTO);

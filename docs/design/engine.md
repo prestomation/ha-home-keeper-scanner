@@ -55,6 +55,12 @@ restarts. `camera-model.test.ts` does the same with the camera.
 **Save.** The `Store` of Home Assistant only logs a full disk. `checked_store.py` has a `Store` that
 raises, so the runner knows. The companion must use it for the queue.
 
+**Photo files.** `files.py` keeps the photos in a folder of the companion in `.storage`, and has the
+HTTP view for them. Both directions need a login, and only an admin can store a photo. The companion
+decides who can see one. A photo that is too large, or that has metadata, is written again. The name
+comes from the browser, so the same photo sent 2 times is 1 file. `jpeg.py` has the check, with no
+Home Assistant. `async_sweep` deletes a file that nothing names after 1 day.
+
 ## Limits
 
 - **Time.** The scanner has no time limit. The software of OpenAI, OpenRouter and Anthropic has its
@@ -75,6 +81,7 @@ raises, so the runner knows. The companion must use it for the queue.
   `scan_no_photos` and `scan_phone_only`. From `readers.py`: also `ai_not_wanted`.
 - The keys of the errors, which each companion translates: `scan_gone`, `scan_exists`, `scan_busy`,
   `scan_nothing_to_send` and `scan_already_added`.
+- The address `/api/<domain>/scan_photos/<file>`, and the form of the names of the files.
 - The results of `Camera.start`: `ok`, `insecure`, `denied`, `busy`, `missing`, `unsupported` and
   `stopped`.
 - The module name `scan-kit-files` in the bundle of a companion.

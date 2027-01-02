@@ -6,6 +6,8 @@ import type { Side } from '../types';
 
 /** The reader of the next picture. */
 export interface ScanReader {
+  /** The AI entity, or empty for the phone. The companion refuses a scan for another one. */
+  id?: string;
   ai: boolean;
   name: string;
   /** The AI gets the photos. Else it gets the text that the phone read. */
@@ -45,7 +47,7 @@ export interface ScanRow {
   hold: number;
   /** The number of newer results that the user did not see. */
   later: number;
-  /** The companion adds these. The first one is its best guess. */
+  /** The possible titles of a new item, the best first. The id also names the result. */
   choices?: ScanChoice[];
 }
 

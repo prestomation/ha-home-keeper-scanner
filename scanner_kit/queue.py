@@ -41,6 +41,8 @@ HOLD_SECONDS = 5
 #: While the user takes a photo of the back, the row waits this many seconds at most.
 BACK_SECONDS = 60
 _TIMES = 9
+#: The queue remembers this number of rows that are gone.
+MAX_ENDED = 200
 
 
 class QueueError(ValueError):
@@ -121,6 +123,8 @@ class Queue:
     times: Mapping[str, tuple[float, ...]] = field(default_factory=dict)
     open: tuple[Request, ...] = ()
     """Requests that the AI still works on, for rows that are gone."""
+    ended: tuple[str, ...] = ()
+    """The newest rows that are gone. A late copy of a scan must not make 1 again."""
 
 
 def find(queue: Queue, row_id: str) -> Row:
@@ -141,7 +145,24 @@ def _drop(queue: Queue, ids: Iterable[str]) -> Queue:
     gone = set(ids)
     left = tuple(r for r in queue.rows if r.id not in gone)
     still = tuple(r.request for r in queue.rows if r.id in gone and r.request)
-    return replace(queue, rows=left, open=(*queue.open, *still))
+    ended = (*queue.ended, *(r.id for r in queue.rows if r.id in gone))[-MAX_ENDED:]
+    return replace(queue, rows=left, open=(*queue.open, *still), ended=ended)
+
+
+def used_files(queue: Queue) -> set[str]:
+    """The photos that a row names. The items of the library have their own."""
+    return {photo.file for row in queue.rows for photo in row.photos}
+
+
+def _unused(queue: Queue, row: Row, files: Iterable[str]) -> tuple[str, ...]:
+    """The files to delete, after ``row`` lost them. Another row can have them too.
+
+    The photos of an item in the library belong to that item, so they stay.
+    """
+    if row.item_id is not None:
+        return ()
+    used = used_files(queue)
+    return tuple(file for file in files if file not in used)
 
 
 def _requests(queue: Queue) -> tuple[Request, ...]:
@@ -159,7 +180,8 @@ def _settle(row: Row, note: str) -> Row:
     The reading that the user saw before stays. Else the phone goes before an AI.
     """
     if not row.readings:
-        return replace(row, state=FAILED, shown=-1, note=note)
+        # The screen must always say why there is no result.
+        return replace(row, state=FAILED, shown=-1, note=note or "scan_no_title")
     own = [i for i, r in enumerate(row.readings) if r.by == BY_PHONE]
     last = own[-1] if own else len(row.readings) - 1
     shown = row.shown if row.shown >= 0 else last
@@ -189,6 +211,43 @@ def add(queue: Queue, row: Row) -> Queue:
     return replace(queue, rows=(*queue.rows, clean))
 
 
+def scan(
+    queue: Queue,
+    row: Row,
+    *,
+    text: str,
+    fields: Mapping[str, Any] | None,
+    title: str,
+    auto: bool,
+    now: float,
+) -> Queue:
+    """A new scan: 1 photo, or only a title that the user typed.
+
+    ``row`` has the id, the photo, the target and the reader. ``text`` is the text that
+    the phone read, and ``fields`` is its reading, from ``extract.from_phone``. The
+    browser can send the same scan again, so the same id changes nothing. That is also
+    true after the user removed or confirmed it.
+    """
+    if row.id in queue.ended or any(old.id == row.id for old in queue.rows):
+        return queue
+    if text and row.photos:
+        row = replace(row, texts={row.photos[0].side: text})
+    if not row.reader.is_ai or not _can_send(row, row.reader):
+        # Also an AI that takes only text, if there is none.
+        row = replace(row, reader=ON_PHONE)
+    if fields:
+        row = replace(row, readings=(Reading(by=BY_PHONE, at=now, fields=fields),))
+    if auto and row.reader.is_ai:
+        row = replace(row, hold=now + HOLD_SECONDS)
+    queue = add(queue, row)
+    if title:
+        return type_title(queue, row.id, title, now)
+    if not row.reader.is_ai and not fields:
+        # This gives the scan the note that no title was found.
+        return read_on_phone(queue, row.id, {}, None, now)
+    return queue
+
+
 def add_photo(
     queue: Queue,
     row_id: str,
@@ -197,12 +256,15 @@ def add_photo(
     reader: Reader,
     now: float,
     user_id: str,
-) -> Queue:
+) -> tuple[Queue, tuple[str, ...]]:
     """The user took 1 more photo of the item, such as the back.
 
-    A row that waits goes to the AI now with all its photos. A row that has a result
-    goes to the AI again, because the user asked for it with this photo. An AI that
-    takes only text gets nothing if the phone found no text, and the photo stays.
+    It replaces a photo of the same side. Return the files to delete too.
+
+    A row that waits goes to ``reader`` now with all its photos, and to no AI if that is
+    the phone. A row that has a result goes to the AI again, because the user asked for
+    it with this photo. An AI that takes only text gets nothing if the phone found no
+    text, and the photo stays.
 
     A row with an open request keeps the photo and does not ask again, but its answer
     then gets the note ``scan_new_photo``. The same photo counts 1 time.
@@ -211,7 +273,8 @@ def add_photo(
     if row.state == DONE:
         raise QueueError("scan_gone")
     if photo in row.photos:
-        return queue
+        return queue, ()
+    old = [p.file for p in row.photos if p.side == photo.side]
     photos = (*(p for p in row.photos if p.side != photo.side), photo)
     texts = {**row.texts, photo.side: text} if text else row.texts
     request = row.request
@@ -226,12 +289,13 @@ def add_photo(
         request=request,
         user_id=user_id,
     )
+    send = reader.is_ai and _can_send(row, reader)
+    if row.state == WAITING:
+        row = replace(row, reader=reader) if send else _settle(row, "")
     queue = _put(queue, row)
-    if row.state == WAITING or row.request is not None:
-        return queue
-    if not reader.is_ai or not _can_send(row, reader):
-        return queue
-    return send_again(queue, row_id, reader, now, user_id)
+    if row.state != WAITING and row.request is None and send:
+        queue = send_again(queue, row_id, reader, now, user_id)
+    return queue, _unused(queue, row, old)
 
 
 def wait_for_back(queue: Queue, row_id: str, on: bool, now: float) -> Queue:
@@ -322,7 +386,7 @@ def read_on_phone(
         if row.state == FAILED and not row.note:
             row = replace(row, note="scan_no_title")
         return _put(queue, row)
-    reading = Reading(by=BY_PHONE, at=now, fields=dict(fields))
+    reading = Reading(by=BY_PHONE, at=now, fields=_with_typed(row, fields))
     readings = (*row.readings, reading)
     note = row.note if row.state == FAILED else ""
     return _put(
@@ -331,6 +395,36 @@ def read_on_phone(
             row, readings=readings, shown=len(readings) - 1, state=READY, note=note
         ),
     )
+
+
+def _with_typed(row: Row, fields: Mapping[str, Any]) -> dict[str, Any]:
+    """The fields of a new reading, with the title that the user typed before it."""
+    mine = row.reading.fields if row.reading else {}
+    if not mine.get("typed"):
+        return dict(fields)
+    others = {k: v for k, v in fields.items() if k != "titles"}
+    return others | {k: mine[k] for k in ("title", "certainty", "typed")}
+
+
+def type_title(queue: Queue, row_id: str, title: str, now: float) -> Queue:
+    """The user typed the title, so the row has a result and it is sure.
+
+    The other fields of the reading that the user saw stay. A row that waits does not go
+    to the AI. The answer of an open request is kept, and a later reading still counts
+    as not seen. The field ``typed`` is for the companion, which can mark the title in
+    the item. ``extract.typed_title`` checks the title first.
+    """
+    row = find(queue, row_id)
+    if row.state == DONE:
+        raise QueueError("scan_gone")
+    before = row.reading or Reading(by="", at=now, fields={})
+    fields = {k: v for k, v in before.fields.items() if k != "titles"}
+    fields |= {"title": title, "certainty": 1.0, "typed": ["title"]}
+    reading = replace(before, at=now, fields=fields)
+    at = row.shown + 1 if row.reading else len(row.readings)
+    readings = (*row.readings[:at], reading, *row.readings[at:])
+    row = replace(row, readings=readings, shown=at, changed=now)
+    return _put(queue, replace(row, state=READY, note=""))
 
 
 def show(queue: Queue, row_id: str, index: int, now: float) -> Queue:
@@ -356,14 +450,26 @@ def confirm(queue: Queue, row_id: str, item_id: str, now: float) -> Queue:
     return _put(queue, replace(row, state=DONE, item_id=item_id, changed=now))
 
 
-def remove(queue: Queue, row_id: str) -> tuple[Queue, tuple[str, ...]]:
-    """The user deleted the row. Return the files of the photos to delete.
+def confirmed(
+    queue: Queue, row_id: str, item_id: str, now: float, readings: int
+) -> Queue:
+    """Like :func:`confirm`, when the item is already saved.
 
-    The photos of an item in the library belong to that item, so they stay.
+    ``readings`` is the number of readings that the row had when the user confirmed it.
+    An answer that came during the save is a proposal for the item, so it is not lost.
     """
     row = find(queue, row_id)
-    files = tuple(p.file for p in row.photos) if row.item_id is None else ()
-    return _drop(queue, [row_id]), files
+    if row.request is None and len(row.readings) > readings:
+        row = replace(row, item_id=item_id, shown=len(row.readings) - 1, changed=now)
+        return _put(queue, row)
+    return confirm(queue, row_id, item_id, now)
+
+
+def remove(queue: Queue, row_id: str) -> tuple[Queue, tuple[str, ...]]:
+    """The user deleted the row. Return the files of the photos to delete."""
+    row = find(queue, row_id)
+    queue = _drop(queue, [row_id])
+    return queue, _unused(queue, row, [p.file for p in row.photos])
 
 
 def item_deleted(queue: Queue, item_id: str) -> Queue:
@@ -451,7 +557,7 @@ def answer(
     reading = Reading(
         by=BY_AI,
         at=now,
-        fields=dict(fields),
+        fields=_with_typed(row, fields),
         entity_id=reader.entity_id,
         name=reader.name,
     )
@@ -524,6 +630,23 @@ def estimate(queue: Queue, row_id: str, now: float) -> float | None:
     return _left(queue, _requests(queue), [r.reader for r in before], now)
 
 
+def estimates(queue: Queue, now: float) -> dict[str, float | None]:
+    """:func:`estimate` of each row, in 1 pass over a long queue."""
+    medians = {key: median(times) for key, times in queue.times.items()}
+    line = _left(queue, _requests(queue), [], now)
+    out: dict[str, float | None] = {}
+    for row in queue.rows:
+        out[row.id] = None
+        if row.state == READING:
+            out[row.id] = estimate(queue, row.id, now)
+        elif row.state == WAITING:
+            key = time_key(row.reader)
+            known = line is not None and len(queue.times.get(key, ())) >= 3
+            line = line + medians[key] if line is not None and known else None
+            out[row.id] = line
+    return out
+
+
 def _left(
     queue: Queue, requests: Iterable[Request], waiting: Iterable[Reader], now: float
 ) -> float | None:
@@ -559,6 +682,8 @@ def problems(queue: Queue, limit: int = 1) -> list[str]:
     items = [r.item_id for r in queue.rows if r.item_id is not None]
     if len(set(items)) != len(items):
         out.append("2 rows for 1 item")
+    if set(ids) & set(queue.ended):
+        out.append("a row that is gone is there")
     for row in queue.rows:
         rules = {
             "the state is known": row.state in STATES,

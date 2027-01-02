@@ -72,7 +72,12 @@ because a title on a cover is data.
   titles of the phone in a first reading, so the row has a result if the AI fails. The row then
   also has "Read with AI" for a second try. If `auto` is true and the reader is an AI, set `hold`
   to now plus `HOLD_SECONDS`.
-- For `add_photo`, make the name of the file from `photo_id`, so the same photo counts 1 time.
+- Store each photo with `POST /api/<domain>/scan_photos/<id>.jpg?side=<side>` of `files.py` before
+  the command. The id is `id` for `add` and `photo_id` for `add_photo`, so the same photo counts 1
+  time.
+- Give `titles` to `extract.from_phone`, a typed title to `extract.typed_title` and then to
+  `queue.type_title`, and the choice of `confirm` to `view.chosen`. An old choice gives the error
+  `scan_changed`. A companion with its own list of choices makes its own ids.
 - For `confirm`, save the item and the queue in 1 step.
 - Set `--hks-top` to the height of a bar that stays at the top of the page, if there is one.
 - Check each command for an admin. The screen checks nothing.

@@ -18,7 +18,8 @@ from .queue import (
 )
 from .readers import Reader
 
-#: The version of the stored form. A change of a field needs a new version.
+#: The version of the stored form. A change of a field needs a new version. A new field
+#: with a default does not, because an older version ignores it.
 FORMAT = 1
 
 
@@ -47,6 +48,7 @@ def dump(queue: Queue) -> dict[str, Any]:
         ],
         "times": {key: list(value) for key, value in queue.times.items()},
         "open": [asdict(r) for r in queue.open],
+        "ended": [*queue.ended],
     }
 
 
@@ -65,6 +67,7 @@ def load(data: Mapping[str, Any] | None) -> Queue:
         rows=tuple(row for row in found if row),
         times=dict(_each(_times, data.get("times", {}).items())),
         open=tuple(_each(_request, data.get("open", ()))),
+        ended=tuple(str(row_id) for row_id in data.get("ended") or ()),
     )
 
 
