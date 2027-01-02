@@ -56,10 +56,11 @@ restarts. `camera-model.test.ts` does the same with the camera.
 raises, so the runner knows. The companion must use it for the queue.
 
 **Photo files.** `files.py` keeps the photos in a folder of the companion in `.storage`, and has the
-HTTP view for them. Both directions need a login, and only an admin can store a photo. The companion
-decides who can see one. A photo that is too large, or that has metadata, is written again. The name
-comes from the browser, so the same photo sent 2 times is 1 file. `jpeg.py` has the check, with no
-Home Assistant. `async_sweep` deletes a file that nothing names after 1 day.
+HTTP view for them. Both directions need a login, and only an admin can store a photo. The user of a
+program, such as an add-on, cannot. The companion decides who can see one. A photo that is too
+large, or that has metadata, is written again. The name comes from the browser, so the same photo
+sent 2 times is 1 file. `jpeg.py` has the check, with no Home Assistant. `async_sweep` deletes a
+file that nothing names after 1 day.
 
 ## Limits
 

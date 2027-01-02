@@ -142,8 +142,9 @@ class PhotoFiles:
 class PhotoView(HomeAssistantView):
     """``/api/<domain>/scan_photos/<file>``: GET shows a photo and POST stores one.
 
-    Both need a login. Only an admin can store a photo. ``may_read`` decides who can see
-    one: it gets the user and the name of the file. An ``<img>`` needs a signed path.
+    Both need a login. Only an admin can store a photo, and not the user of a program,
+    such as an add-on. ``may_read`` decides who can see one: it gets the user and the
+    name of the file. An ``<img>`` needs a signed path.
     """
 
     requires_auth = True
@@ -181,7 +182,8 @@ class PhotoView(HomeAssistantView):
 
     async def post(self, request: web.Request, file: str) -> web.Response:
         """Store the JPEG picture in the body. ``?side=`` is cover, spine or back."""
-        if not request[KEY_HASS_USER].is_admin:
+        user = request.get(KEY_HASS_USER)
+        if user is None or user.system_generated or not user.is_admin:
             return web.Response(status=HTTPStatus.FORBIDDEN)
         if (files := self._files()) is None:
             return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
