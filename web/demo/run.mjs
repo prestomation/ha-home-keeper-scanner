@@ -74,7 +74,7 @@ try {
   await page.reload();
   await page.locator('#start:enabled').waitFor({ timeout: 60000 });
   await page.click('#see');
-  assert.match(await page.inputValue('textarea'), /during the test[\s\S]*Picture: spine, automatic, "KITE SEASON"[\s\S]*Read: "KITE SEASON" \d+x[\s\S]*getUserMedia ok/i);
+  assert.match(await page.inputValue('textarea'), /started again 0 time[\s\S]*again, 1 time\(s\) during the test[\s\S]*Picture: spine, automatic, "KITE SEASON"[\s\S]*Read: "KITE SEASON" \d+x[\s\S]*getUserMedia ok/i);
   await page.click('#again');
   loaded = asked.length;
   await page.click('#start');
@@ -93,6 +93,7 @@ try {
   await page.waitForTimeout(2100);
   await page.click('[data-act=take]');
   await page.locator('.hks-row', { hasText: 'Reading' }).waitFor({ timeout: 30000 });
+  assert.equal(await page.locator('.hks-row', { hasText: /reading|waiting/i }).count(), 1);
   await shot('ai');
   await answerStep('bad');
   await answerStep('good');
@@ -136,13 +137,31 @@ try {
       }
     };
   });
+  broken.on('dialog', (dialog) => dialog.accept());
   await broken.goto(`${origin}${BASE}`);
   await broken.click('#start:enabled');
   await broken.getByRole('button', { name: 'Start it again' }).or(broken.locator('[data-act=start-reader]')).first().waitFor();
   await broken.click('[data-act=leave]');
   const why = await broken.inputValue('textarea');
   assert.match(why, /Problem: text reader, start, step 1: TypeError: no worker here/);
-  assert.match(why, /7\. A slow AI: NOT GOOD/, 'a new start keeps the results');
+  assert.match(why, /1\. 1 spine on a full shelf: NOT DONE/, 'the test starts again');
+  await broken.close();
+
+  // A reader that gives no answer, as after a phone stopped it for its memory.
+  const silent = await context.newPage();
+  await silent.addInitScript(() => {
+    const ask = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, ...more) {
+      if (message.kind !== 'read') ask.call(this, message, ...more);
+    };
+  });
+  await silent.goto(`${origin}${BASE}`);
+  await silent.click('#start:enabled');
+  await silent.waitForFunction(() => /gave no answer/.test(localStorage.getItem('scanner-test')), null, { timeout: 60000 });
+  await silent.click('[data-act=leave]');
+  const quiet = await silent.inputValue('textarea');
+  assert.match(quiet, /started again 1 time[\s\S]*Problem: text reader, read, step 1: it gave no answer/);
+  assert.doesNotMatch(quiet, /scan is closed/);
   console.log('passed');
 } finally {
   await browser.close();

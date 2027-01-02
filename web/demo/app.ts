@@ -6,9 +6,9 @@ import { canReadText, type OcrClient } from '../src/ocr-client';
 import { PAGE_CLASS, ScanScreen, loadTexts, scanStyles } from '../src/screen';
 import { esc } from '../src/screen/html';
 import { titleCandidates } from '../src/title';
-import { DemoCompanion, PHONE, PRETEND_AI } from './companion';
+import { AI_SECONDS, DemoCompanion, PHONE, PRETEND_AI } from './companion';
 import { loadReader, lockNetwork } from './offline';
-import { STEPS, hasResults, nextStep, noAnswer, report, type Answer, type Results } from './report';
+import { STEPS, afterLoad, answerStep, cleared, hasResults, nextStep, noAnswer, noResults, readerProblem, report, type Answer, type Results } from './report';
 import { pageStyles } from './style';
 
 declare const VERSION: string;
@@ -21,7 +21,7 @@ let problem = '';
 let atHome = true;
 
 function stored(): Results {
-  const empty: Results = { phone: '', browser: navigator.userAgent, loadMs: 0, readers: 0, open: false, stops: 0, problems: [], log: [], answers: {} };
+  const empty = noResults(navigator.userAgent);
   try {
     return { ...empty, ...(JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Results>), browser: navigator.userAgent };
   } catch {
@@ -31,7 +31,7 @@ function stored(): Results {
 
 /** The page keeps the results, because a phone can stop a page that uses much memory. */
 function save(): void {
-  results.log = [...oldLog, ...camLogLines()].slice(-40);
+  results.log = [...oldLog, ...camLogLines().filter((line) => !deletedLog.has(line))].slice(-40);
   try {
     localStorage.setItem(KEY, JSON.stringify(results));
   } catch {
@@ -39,8 +39,10 @@ function save(): void {
   }
 }
 
-const results = stored();
+const results = afterLoad(stored());
 let oldLog = results.log;
+/** The lines of the camera on this page that the user deleted with the results. */
+let deletedLog = new Set<string>();
 const answer = (id: string): Answer => (results.answers[id] ??= noAnswer());
 
 /** Chrome on Android hides the model and the version in its usual text. */
@@ -50,6 +52,13 @@ async function browser(): Promise<void> {
   if (!more) return;
   const names = (more.fullVersionList as Array<{ brand: string; version: string }> | undefined)?.map((b) => `${b.brand} ${b.version}`).join(', ') ?? '';
   results.browser = `${navigator.userAgent} | ${[more.model, more.platform, more.platformVersion, names].filter(Boolean).join(' ')}`;
+}
+
+function clear(): void {
+  Object.assign(results, cleared(results));
+  oldLog = [];
+  deletedLog = new Set(camLogLines());
+  save();
 }
 
 const page = (html: string, isHome = false): void => {
@@ -73,7 +82,7 @@ Your results stay in this browser until you copy or delete them.</div>
 <h2>The steps</h2><ol>${STEPS.map((s) => `<li><b>${esc(s.name)}.</b> ${esc(s.todo)}</li>`).join('')}</ol>
 <h2>What this page cannot show</h2>
 <ul><li><b>The Home Assistant apps.</b> They show pages in a part of their own, which can have other camera rules and less memory. Your browser can work while an app does not.</li>
-<li><b>A real AI.</b> The "Pretend AI" waits 20 seconds and then gives the text that the phone read. It shows the list, and not how well an AI reads.</li>
+<li><b>A real AI.</b> The "Pretend AI" waits ${AI_SECONDS} seconds and then gives the text that the phone read. It shows the list, and not how well an AI reads.</li>
 <li><b>The search for the correct title,</b> and the save to a library.</li></ul>
 <p class="muted">Version ${esc(VERSION)}. The code and the licenses are at <a href="https://github.com/prestomation/ha-home-keeper-scanner" rel="noreferrer">github.com/prestomation/ha-home-keeper-scanner</a>.</p>`, true);
   const phone = app.querySelector('#phone') as HTMLInputElement;
@@ -84,17 +93,23 @@ Your results stay in this browser until you copy or delete them.</div>
   on('#see', summary);
   on('#clear', () => {
     if (!confirm('Delete the results of this test?')) return;
-    Object.assign(results, { answers: {}, problems: [], stops: 0, readers: 0 });
-    oldLog = [];
-    save();
+    clear();
     home();
   });
-  // Go on at the first open step. If each step has a result, do the test again.
-  if (start) on('#start', () => void scan(Math.max(0, nextStep(results.answers))));
+  // Go on at the first open step. If each step has a result, do the whole test again.
+  if (start) on('#start', () => {
+    const next = nextStep(results.answers);
+    if (next < 0) {
+      if (!confirm('Do the test again? This deletes the results.')) return;
+      clear();
+    }
+    void scan(Math.max(0, next));
+  });
 }
 
 async function scan(first: number): Promise<void> {
   let index = first;
+  let starts = 0;
   results.open = true;
   save();
   const say = await loadTexts('en');
@@ -109,8 +124,9 @@ async function scan(first: number): Promise<void> {
   const close = (): void => {
     clearInterval(timer);
     size.disconnect();
-    screen.close();
+    // First, because a reading that ends now is not a problem.
     results.open = false;
+    screen.close();
   };
   const finish = (): void => {
     close();
@@ -130,16 +146,22 @@ async function scan(first: number): Promise<void> {
   }, companion.state(), {
     canRead: canReadText,
     async startReader() {
+      if (starts++) results.restarts++;
+      /** The screen closed this reader, because it did not answer. */
+      let silent = false;
       const client = await noted('start', () => (start as () => Promise<OcrClient>)());
       results.loadMs = client.loadMs;
-      results.readers++;
       save();
       return {
-        close: () => client.close(),
+        close() {
+          // During the scan, the screen closes only a reader that does not answer.
+          silent = results.open;
+          client.close();
+        },
         async read(image, options) {
           // The user can go to the next step during the reading.
           const { id } = step();
-          const result = await noted('read', () => client.read(image, options));
+          const result = await noted('read', () => client.read(image, options), () => silent);
           answer(id).readings.push({ ms: result.ms, title: titleCandidates(result.lines)[0]?.text ?? '' });
           save();
           return result;
@@ -148,13 +170,11 @@ async function scan(first: number): Promise<void> {
     },
   });
   /** The screen only says that the reader stopped, so keep the reason for the report. */
-  const noted = async <T>(what: string, act: () => Promise<T>): Promise<T> => {
+  const noted = async <T>(what: string, act: () => Promise<T>, silent = (): boolean => false): Promise<T> => {
     try {
       return await act();
     } catch (err) {
-      const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-      // A reading that ends because the user closed the scan is not a problem.
-      if (results.open) results.problems = [...results.problems, `text reader, ${what}, step ${index + 1}: ${message}`].slice(-20);
+      if (results.open) results.problems = [...results.problems, readerProblem(what, index, err, silent())].slice(-20);
       save();
       throw err;
     }
@@ -167,10 +187,9 @@ async function scan(first: number): Promise<void> {
     const shown = performance.now();
     bar.querySelectorAll<HTMLElement>('[data-result]').forEach((button) => button.addEventListener('click', () => {
       if (performance.now() - shown < DOUBLE_TAP_MS) return;
-      const result = button.dataset.result as Answer['result'];
-      if (result) answer(step().id).result = result;
+      const { answers, next } = answerStep(results.answers, index, button.dataset.result as Answer['result']);
+      results.answers = answers;
       save();
-      const next = nextStep(results.answers, index);
       if (next < 0) return finish();
       const before = reader();
       index = next;
@@ -225,8 +244,6 @@ function summary(): void {
 
 async function main(): Promise<void> {
   document.head.append(Object.assign(document.createElement('style'), { textContent: pageStyles + scanStyles }));
-  if (results.open) results.stops++;
-  results.open = false;
   save();
   if (!canReadText()) problem = 'This browser cannot read text. Use a newer browser.';
   home();
