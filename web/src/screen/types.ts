@@ -49,6 +49,8 @@ export interface ScanRow {
   later: number;
   /** The possible titles of a new item, the best first. The id also names the result. */
   choices?: ScanChoice[];
+  /** The companion looks for the title. The row does not change under a tap after it. */
+  searching?: boolean;
 }
 
 /** An item that this scan added. */

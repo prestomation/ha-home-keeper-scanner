@@ -251,6 +251,7 @@ describe('ScanSettings', () => {
     const { element } = make();
     expect(element.textContent).toContain('Used now: this phone. The chosen AI is no longer in Home Assistant.');
     expect(element.textContent).toContain('2 photos, 0.4 MB');
+    expect(make({}, { photos: { count: 1, bytes: 9_000 } }).element.textContent).toContain('1 photo, 0.1 MB');
     expect(element.textContent).toContain('1 item was read on this phone.');
     expect(element.querySelector('select')?.value).toBe('ai_task.gone');
     expect(element.querySelectorAll('[onerror]')).toHaveLength(0);

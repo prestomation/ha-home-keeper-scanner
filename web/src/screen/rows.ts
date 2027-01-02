@@ -51,7 +51,9 @@ function tag(row: ScanRow, v: RowView): string {
     ? ['saving', 'wait']
     : v.local
       ? ['failed', 'bad']
-      : row.state === 'ready' && isUnsure(row)
+      : row.searching
+        ? ['reading', 'wait']
+        : row.state === 'ready' && isUnsure(row)
         ? ['not_sure', 'warn']
         : { waiting: ['waiting', 'wait'], reading: ['reading', 'wait'], ready: ['ready', 'ok'], failed: ['failed', 'bad'] }[row.state];
   return `<span class="hks-tag ${look}">${esc(v.say(`row.${key}`))}</span>`;
@@ -76,7 +78,7 @@ function actions(row: ScanRow, v: RowView): string {
 
 /** The other possible items. 1 tap takes one of them. */
 function others(row: ScanRow, say: Say): string {
-  const list = row.state === 'ready' ? (row.choices ?? []).slice(1, 4) : [];
+  const list = row.state === 'ready' && !row.searching ? (row.choices ?? []).slice(1, 4) : [];
   if (!list.length) return '';
   const items = list
     .map((c) => `<button type="button" data-act="choose" data-id="${esc(row.id)}" data-choice="${esc(c.id)}"><b>${esc(c.title)}</b><small>${esc(c.sub)}</small></button>`)

@@ -150,6 +150,7 @@ export function rowActs(row: ScanRow, { reader, since, phoneBusy, local }: RowFa
   const on = (is: boolean, ...acts: RowAct[]): RowAct[] => (is ? acts : []);
   // With a problem of the AI, nothing goes out before the user chooses the phone.
   if (local) return local === 'saving' ? [] : ['drop-local', ...on(!reader.problem, 'send-local')];
+  if (row.searching) return ['remove'];
   const ai = reader.ai && !reader.problem;
   const phone = on(row.photos.length > 0, 'phone');
   const back = on(ai && reader.pictures && !row.photos.some((p) => p.side === 'back'), 'back-side');

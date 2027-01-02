@@ -654,3 +654,10 @@ describe('a scan', () => {
     expect(go(typed.flow, { on: 'type', id: 'b' }, end(true)).flow.typing).toBe('b');
   });
 });
+
+it('a row cannot be confirmed while the companion looks for its title', () => {
+  const ready: ScanRow = { ...ROW, state: 'ready', certainty: 0.9 };
+  const facts = { reader: PHONE, since: 0 };
+  expect(rules.rowActs(ready, facts)).toContain('confirm');
+  expect(rules.rowActs({ ...ready, searching: true }, facts)).toEqual(['remove']);
+});
