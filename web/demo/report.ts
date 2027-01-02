@@ -1,5 +1,7 @@
 // The steps of the test and its report. The report is text only: no picture is in it.
 
+import { AI_SECONDS, HOLD_SECONDS } from './companion';
+
 export interface Step {
   id: string;
   name: string;
@@ -16,8 +18,8 @@ export const STEPS: Step[] = [
   { id: 'dark', name: 'Weak light', todo: 'Scan 1 spine in weak light. If it is the item that you scanned last, tap the round button.', good: 'The title is correct, or the screen lets you type it.' },
   { id: 'covers', name: '3 covers in sequence', todo: 'Choose "Cover". Show 3 covers, 1 after the other. If it is the item that you scanned last, tap the round button.', good: 'You get 1 row for each cover, and no cover 2 times.' },
   { id: 'lock', name: 'Lock the phone', todo: 'Scan 1 item. Lock the phone, wait 5 seconds, and unlock it.', good: 'The picture comes back, or a button to start it shows. The list is still there.' },
-  { id: 'queue', name: 'A slow AI', ai: true, todo: 'Scan 2 items 1 after the other. Tap "Read on this phone" on the second one.', good: 'You can use the second item while the first one waits for 20 seconds.' },
-  { id: 'remove', name: 'Remove a picture in time', ai: true, todo: 'Let the camera take a picture by itself. Tap "Remove" in 5 seconds.', good: 'The row is gone, and the same spine is not taken again.' },
+  { id: 'queue', name: 'A slow AI', ai: true, todo: 'Scan 2 items 1 after the other. Tap "Read on this phone" on the second one.', good: `You can use the second item while the first one waits for ${AI_SECONDS} seconds.` },
+  { id: 'remove', name: 'Remove a picture in time', ai: true, todo: `Let the camera take a picture by itself. Tap "Remove" in ${HOLD_SECONDS} seconds.`, good: 'The row is gone, and the same spine is not taken again.' },
 ];
 
 export interface Reading {
@@ -38,8 +40,8 @@ export interface Results {
   phone: string;
   browser: string;
   loadMs: number;
-  /** How many times the text reader started. More than 1 means that it stopped. */
-  readers: number;
+  /** How many times the text reader started again in a scan, because it had stopped. */
+  restarts: number;
   /** The test is open. If this is still true when the page loads, the page stopped. */
   open: boolean;
   stops: number;
@@ -48,6 +50,27 @@ export interface Results {
   /** What the camera did. */
   log: string[];
   answers: Record<string, Answer>;
+}
+
+export const noResults = (browser: string): Results => ({ phone: '', browser, loadMs: 0, restarts: 0, open: false, stops: 0, problems: [], log: [], answers: {} });
+
+/** The results of the last load of the page. If the test was open, the page stopped. */
+export const afterLoad = (old: Results): Results => ({ ...old, open: false, stops: old.stops + (old.open ? 1 : 0) });
+
+/** The user deletes the results, or does the test again. The phone stays. */
+export const cleared = (old: Results): Results => ({ ...noResults(old.browser), phone: old.phone, loadMs: old.loadMs });
+
+/** The answer to a step, and the next step. "Skip" is an empty answer, which keeps an old one. */
+export function answerStep(answers: Results['answers'], index: number, result: Answer['result']): { answers: Results['answers']; next: number } {
+  const { id } = STEPS[index];
+  const all = result ? { ...answers, [id]: { ...(answers[id] ?? noAnswer()), result } } : answers;
+  return { answers: all, next: nextStep(all, index) };
+}
+
+/** What the report says about an error of the text reader. */
+export function readerProblem(what: string, index: number, error: unknown, noReply: boolean): string {
+  const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  return `text reader, ${what}, step ${index + 1}: ${noReply ? 'it gave no answer, so the screen closed it' : message}`;
 }
 
 /** True if there is something to see in the results. */
@@ -87,7 +110,7 @@ export function report(results: Results, version: string): string {
     `Home Keeper Scanner test, ${version}`,
     `Phone: ${oneLine(results.phone) || 'not given'}`,
     `Browser: ${results.browser}`,
-    `Text reader loaded in ${Math.round(results.loadMs)} ms. It started ${results.readers} time(s).`,
+    `Text reader loaded in ${Math.round(results.loadMs)} ms. It stopped and started again ${results.restarts} time(s).`,
     `The page stopped, or was loaded again, ${results.stops} time(s) during the test.`,
     ...results.problems.map((p) => `Problem: ${oneLine(p)}`),
     '',
