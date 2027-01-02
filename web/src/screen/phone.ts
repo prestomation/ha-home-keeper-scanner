@@ -56,7 +56,7 @@ export class PhoneReader {
     this.stop();
   }
 
-  /** The user left the page. The result of an open row does not count. */
+  /** The user left the page. The host hears nothing more, also not of a row that failed. */
   close(): void {
     this.closed = true;
     this.line = [];

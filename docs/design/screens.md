@@ -93,6 +93,8 @@ because a title on a cover is data.
   spine on the screen and the row with the photo show a wrong one.
 - **Books with a large author.** Just after a book, another one by the same author can look like the
   same item. Then no automatic picture comes, and the button always works.
+- **A new photo of the back.** The user can take a second photo of the back before the first one is
+  saved. Then the AI can read the first one. Both photos stay, so nothing is lost.
 - **The hand-over to another companion.** The row only says where the item belongs.
 
 ## One-way doors
