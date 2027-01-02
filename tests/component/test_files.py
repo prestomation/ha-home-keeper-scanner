@@ -11,6 +11,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from homeassistant.auth.const import GROUP_ID_ADMIN
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from PIL import Image
@@ -185,3 +186,19 @@ async def test_the_view(
     there.clear()
     assert (await admin.get(URL + ONE)).status == 404
     assert (await admin.post(f"{URL}{ONE}?side=cover", data=jpeg())).status == 503
+
+
+async def test_a_program_cannot_store_a_photo(
+    hass: HomeAssistant, site: tuple[Client, list[f.PhotoFiles]]
+) -> None:
+    """An add-on has a user of its own, which can be in the group of the admins."""
+    client, (files,) = site
+    user = await hass.auth.async_create_system_user(
+        "Add-on", group_ids=[GROUP_ID_ADMIN]
+    )
+    assert user.is_admin
+    token = await hass.auth.async_create_refresh_token(user)
+    program = await client(hass.auth.async_create_access_token(token))
+    sent = await program.post(f"{URL}{ONE}?side=cover", data=jpeg())
+    assert sent.status == 403
+    assert not await files.async_exists(ONE)

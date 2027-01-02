@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0b4
+
+### Fixed
+
+- **Photos from programs.** Only an admin who is a person can store a scan photo. An add-on or the Supervisor cannot.
+
 ## 0.1.0b3
 
 ### Added
