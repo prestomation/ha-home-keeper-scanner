@@ -224,90 +224,150 @@ describe('the buttons of a row', () => {
 });
 
 describe('a scan', () => {
-  /** A companion with a slow connection, and the screen that the user has open. */
+  interface Stored { state: ScanRow['state']; hold: number; back: number; later: number; note: string; photos: ScanRow['photos'] }
+  const stored = (more: Partial<Stored> = {}): Stored => ({ state: 'waiting', hold: 0, back: 0, later: 0, note: '', photos: [{ file: 'x', side: 'spine' }], ...more });
+  /**
+   * A companion with a slow connection, and the screen that the user has open.
+   *
+   * It keeps its own notes of what the user did and what the companion saved. So it does not
+   * ask the rules if the rules are correct.
+   */
   class World {
     now = 0;
     reader: ScanReader = AI;
     auto = true;
-    rows = new Map<string, { hold: number; back: number; reading: boolean; photos: string[] }>();
+    rows = new Map<string, Stored>();
+    /** What the companion told the screen the last time. */
+    seen = { at: 0, rows: new Map<string, Stored>() };
     /** Each photo that the companion ever had, and each one that the user gave up. */
     saved = new Set<string>();
     gone = new Set<string>();
     taken: string[] = [];
     flow = rules.newFlow(AI, [], true, 'spine');
     onTheWay: rules.Order[] = [];
-    taking = false;
+    /** The picture that the camera takes now. */
+    taking: { back: string | null; cancelled: boolean } | null = null;
+    /** The scans with no word yet that the companion has them. */
+    open = new Set<string>();
+    /** What is on the screen of the user. */
+    questions: Array<{ row: string } | { local: string }> = [];
+    field: string | null = null;
+    view: rules.Flow['view'] = 'camera';
+    held = false;
+    switchedTo = true;
     ids = 0;
-    said: string[] = [];
     /** The rows that wait for a back, as the screen told it. */
     waits = new Set<string>();
 
     do(event: rules.ScanEvent): void {
-      const before = this.flow;
-      const { flow, send, say } = rules.step(before, event);
+      const { flow, send } = rules.step(this.flow, event);
+      const rowsBefore = this.flow.rows;
+      this.note(event, rowsBefore);
       this.flow = flow;
       for (const order of send) {
         const { command } = order;
         if (order.key) expect(this.onTheWay.filter((o) => o.key === order.key), 'a second command for 1 row').toEqual([]);
         if (command.do === 'confirm') expect(event.on).toBe('command');
-        if (command.do === 'add_photo') this.waits.delete(command.id);
         if (command.do === 'wait_for_back') this.waits[command.on ? 'add' : 'delete'](command.id);
         this.onTheWay.push(order);
       }
-      if (say) this.said.push(say.key);
-      if (event.on === 'shot') {
-        this.taken.push(event.id);
-        if (say?.key === 'back.gone' || before.taking?.cancelled) this.gone.add(event.id);
-      }
       this.check();
     }
+    note(event: rules.ScanEvent, rows: readonly string[]): void {
+      const { taking } = this;
+      if (event.on === 'take') this.taking = { back: this.flow.aim.back?.id ?? null, cancelled: false };
+      if (event.on === 'cancel_back' && taking?.back && taking.back === this.flow.aim.back?.id) taking.cancelled = true;
+      if (event.on === 'no_shot') this.taking = null;
+      if (event.on === 'shot') {
+        this.taken.push(event.id);
+        const back = event.auto ? null : taking?.back;
+        // Only the user, or a row that is gone, can make the screen drop a photo.
+        if (!event.auto && taking?.cancelled) this.gone.add(event.id);
+        else if (back && !rows.includes(back)) this.gone.add(event.id);
+        else this.open.add(back ? `back:${event.id}` : event.id);
+        if (!event.auto) this.taking = null;
+      }
+      if (event.on === 'type') this.field = event.id;
+      if (event.on === 'show') [this.view, this.field] = [event.view, null];
+      if (event.on === 'back') this.view = 'camera';
+      if (event.on === 'pause') this.held = event.held;
+      if (event.on === 'title' && !event.id) {
+        this.field = null;
+        this.open.add(event.newId);
+      }
+      if (event.on === 'drop') this.open.delete(event.id);
+      if (event.on === 'auto' && !this.onTheWay.some((o) => o.key === 'auto')) this.switchedTo = event.to;
+      if (event.on === 'update') {
+        for (const id of event.rows) this.open.delete(id);
+        if (this.field && !event.rows.includes(this.field)) this.field = null;
+      }
+      if (event.on === 'sent' && event.ok) {
+        const { command } = event.order;
+        if (command.do === 'add' || command.do === 'add_title' || command.do === 'add_photo') this.open.delete(rules.localId(command));
+        if (command.do === 'set_title' && this.field === command.id) this.field = null;
+      }
+    }
     check(): void {
-      const { flow } = this;
+      const { flow, taking } = this;
       const here = new Set([...flow.locals.values()].map(({ command }) => (command.do === 'add_photo' ? command.photo_id : command.id)));
       expect(this.taken.filter((id) => !here.has(id) && !this.saved.has(id) && !this.gone.has(id)), 'a photo is lost').toEqual([]);
-      expect(rules.mustPause(flow)).toBe(flow.typing !== null || flow.asking > 0 || flow.view === 'summary' || flow.held || !!flow.reader.problem);
-      // A field is open only in a row that is there.
+      expect([...flow.locals.keys()].sort(), 'the scans on the page').toEqual([...this.open].sort());
+      expect(rules.lostIfLeft(flow)).toBe(this.open.size + (taking && !taking.cancelled ? 1 : 0));
+      // No picture comes while the user does something else.
+      const other = this.field !== null || this.questions.length > 0 || this.view === 'summary' || this.held || !!flow.reader.problem;
+      expect(rules.mustPause(flow), 'the camera looks').toBe(other);
       if (flow.typing) expect(flow.rows).toContain(flow.typing);
       if (flow.aim.back) expect(flow.rows).toContain(flow.aim.back.id);
       expect(flow.aim.side === 'back').toBe(!!flow.aim.back);
-      expect(!!flow.taking).toBe(this.taking);
-      expect(rules.lostIfLeft(flow)).toBe(flow.locals.size + (flow.taking && !flow.taking.cancelled ? 1 : 0));
-      // No row waits for a back that does not come. A changed reader keeps it up to 60 seconds.
-      const changed = [...flow.locals.values()].some((l) => l.state === 'changed');
-      if (!flow.aim.back && !this.taking && !changed) expect([...this.waits].filter((id) => flow.rows.includes(id))).toEqual([]);
+      expect(!!flow.taking).toBe(!!taking);
+      if (this.onTheWay.some((o) => o.key === 'auto')) expect(flow.auto).toBe(this.switchedTo);
+      // The row of a back waits for it, and no row waits for a back that does not come.
+      if (flow.aim.back) expect([...this.waits], 'the row does not wait').toContain(flow.aim.back.id);
+      const coming = new Set([flow.aim.back?.id, taking?.cancelled ? null : taking?.back]);
+      for (const { command } of flow.locals.values()) if (command.do === 'add_photo') coming.add(command.id);
+      expect([...this.waits].filter((id) => flow.rows.includes(id) && !coming.has(id)), 'a row waits for nothing').toEqual([]);
     }
+    /** The row as the user sees it, which can be old. */
     shown(id: string): ScanRow {
-      const row = this.rows.get(id);
-      return { ...ROW, id, state: row?.reading ? 'reading' : 'waiting', hold: Math.max(0, (row?.hold ?? 0) - this.now), photos: (row?.photos ?? []).map((file, i) => ({ file, side: i ? 'back' : 'spine' })) };
+      const row = this.seen.rows.get(id) ?? stored();
+      return { ...ROW, id, state: row.state, note: row.note, later: row.later, photos: row.photos, hold: Math.max(0, row.hold - this.seen.at) };
     }
     /** The companion does it. */
     save({ command }: rules.Order): void {
-      if (command.do === 'add' && !this.rows.has(command.id)) this.rows.set(command.id, { hold: command.auto ? this.now + 5 : 0, back: 0, reading: false, photos: [command.id] });
-      if (command.do === 'add') this.saved.add(command.id);
-      if (command.do === 'add_title') this.rows.set(command.id, { hold: 0, back: 0, reading: false, photos: [] });
+      if (command.do === 'add') {
+        if (!this.rows.has(command.id)) this.rows.set(command.id, stored({ hold: command.auto ? this.now + 5 : 0, photos: [{ file: command.id, side: command.side }] }));
+        this.saved.add(command.id);
+      }
+      if (command.do === 'add_title') this.rows.set(command.id, stored({ state: 'ready', photos: [] }));
       if (command.do === 'auto') this.auto = command.on;
       const row = 'id' in command ? this.rows.get(command.id) : undefined;
       if (command.do === 'add_photo') {
         // A photo for a row that is gone has no place. The user deleted the row.
         this.saved.add(command.photo_id);
-        row?.photos.push(command.photo_id);
+        row?.photos.push({ file: command.photo_id, side: 'back' });
+        if (this.flow.aim.back?.id !== command.id) this.waits.delete(command.id);
+      }
+      if (command.do === 'try_again' || command.do === 'phone_result' || command.do === 'confirm') {
+        expect(this.now, `${command.do} in the 5 seconds`).toBeGreaterThanOrEqual(row?.hold ?? 0);
       }
       if (command.do === 'remove' || command.do === 'confirm') this.rows.delete(command.id);
-      if (row && command.do === 'wait_for_back') row.back = command.on ? this.now + 60 : 0;
-      if (row && command.do === 'try_again') {
-        expect(this.now, 'sent in the 5 seconds').toBeGreaterThanOrEqual(row.hold);
-        row.reading = true;
-      }
+      if (!row) return;
+      if (command.do === 'wait_for_back') row.back = command.on ? this.now + 60 : 0;
+      if (command.do === 'try_again') row.state = 'reading';
+      if (command.do === 'phone_result' || command.do === 'set_title') row.state = 'ready';
+      if (command.do === 'show_newest') row.later = 0;
     }
     update(): void {
+      const copy = [...this.rows].map(([id, row]) => [id, { ...row, photos: [...row.photos] }] as [string, Stored]);
+      this.seen = { at: this.now, rows: new Map(copy) };
       this.do({ on: 'update', reader: this.reader, rows: [...this.rows.keys()], auto: this.auto });
+      if (!this.onTheWay.some((o) => o.key === 'auto')) expect(this.flow.auto).toBe(this.auto);
     }
     shot(auto: boolean, side: Side): void {
       const id = `p${++this.ids}`;
       this.do({ on: 'shot', id, auto, url: `blob:${id}`, shot: { side, photo: new Blob(), text: '', titles: [] } });
     }
     endTake(good: boolean): void {
-      this.taking = false;
       if (good) this.shot(false, this.flow.aim.side);
       else this.do({ on: 'no_shot' });
     }
@@ -315,6 +375,20 @@ describe('a scan', () => {
       const [order] = this.onTheWay.splice(i % this.onTheWay.length, 1);
       if (done) this.save(order);
       this.do({ on: 'sent', order, ok: done && answer });
+    }
+    ask(question: World['questions'][number]): void {
+      this.questions.push(question);
+      this.do({ on: 'ask' });
+    }
+    answer(yes: boolean): void {
+      const question = this.questions.shift();
+      this.do({ on: 'answer' });
+      if (!question || !yes) return;
+      if ('row' in question) this.do({ on: 'command', key: question.row, command: { do: 'remove', id: question.row } });
+      else {
+        this.gone.add(question.local.replace('back:', ''));
+        this.do({ on: 'drop', id: question.local });
+      }
     }
   }
   type Step = fc.Command<Record<string, never>, World>;
@@ -325,17 +399,14 @@ describe('a scan', () => {
   const pick = (list: readonly string[], i: number): string => list[i % list.length];
   const always = (): boolean => true;
   const steps: Array<fc.Arbitrary<Step>> = [
-    fc.constant(step('take', (w) => rules.canTake(w.flow, true, 'ready'), (w) => {
-      w.taking = true;
-      w.do({ on: 'take' });
-    })),
-    fc.boolean().map((good) => step(`picture ${good}`, (w) => w.taking, (w) => w.endTake(good))),
+    fc.constant(step('take', (w) => rules.canTake(w.flow, true, 'ready'), (w) => w.do({ on: 'take' }))),
+    fc.boolean().map((good) => step(`picture ${good}`, (w) => !!w.taking, (w) => w.endTake(good))),
     fc.constant(step('automatic', (w) => w.flow.auto && !w.taking && !rules.mustPause(w.flow) && w.flow.aim.side !== 'back', (w) => w.shot(true, 'spine'))),
     fc.tuple(n, fc.boolean(), fc.boolean()).map(([i, done, answer]) => step(`saved ${i} ${done} ${answer}`, (w) => w.onTheWay.length > 0, (w) => w.endOrder(i, done, answer))),
     fc.constant(step('update', always, (w) => w.update())),
     fc.nat(8).map((s) => step(`time ${s}`, always, (w) => {
       w.now += s;
-      for (const row of w.rows.values()) if (w.reader.ai && w.now >= row.hold && w.now >= row.back) row.reading = true;
+      for (const row of w.rows.values()) if (row.state === 'waiting' && w.reader.ai && w.now >= row.hold && w.now >= row.back) row.state = 'reading';
     })),
     fc.constantFrom(...READERS).map((reader) => step(`reader ${JSON.stringify(reader)}`, always, (w) => {
       w.reader = reader;
@@ -348,35 +419,42 @@ describe('a scan', () => {
     fc.boolean().map((save) => step(`field ${save}`, (w) => w.flow.typing !== null, (w) => (save ? w.do({ on: 'title', id: w.flow.typing ?? '', title: 'x', newId: `t${++w.ids}` }) : w.do({ on: 'type', id: null })))),
     fc.boolean().map((held) => step(`held ${held}`, always, (w) => w.do({ on: 'pause', held }))),
     fc.boolean().map((to) => step(`auto ${to}`, always, (w) => w.do({ on: 'auto', to }))),
+    // The AI answers 1 row, or gives an error.
+    fc.tuple(n, fc.constantFrom('ready', 'failed', 'later')).map(([i, end]) => step(`AI ${i} ${end}`, always, (w) => {
+      const reading = [...w.rows.values()].filter((row) => row.state === 'reading');
+      if (!reading.length) return;
+      const row = reading[i % reading.length];
+      row.state = end === 'failed' ? 'failed' : 'ready';
+      row.note = end === 'failed' ? 'scan_ai_failed' : '';
+      if (end === 'later') row.later += 1;
+      w.update();
+    })),
     // A tap on a button that the row really has.
-    fc.tuple(n, n, fc.boolean()).map(([i, j, yes]) => step(`row ${i} ${j} ${yes}`, (w) => w.flow.rows.length > 0, (w) => {
+    fc.tuple(n, fc.nat(11)).map(([i, j]) => step(`row ${i} ${j}`, (w) => w.flow.rows.length > 0, (w) => {
       const id = pick(w.flow.rows, i);
-      const acts = rules.rowActs(w.shown(id), { reader: w.flow.reader, since: 0 });
+      const acts = rules.rowActs(w.shown(id), { reader: w.flow.reader, since: w.now - w.seen.at });
       const act = acts[j % acts.length];
-      const key = id;
+      const send = (command: ScanCommand, key = id): void => w.do({ on: 'command', key, command });
       if (act === 'back-side') w.do({ on: 'back', id });
       else if (act === 'type') w.do({ on: 'type', id });
-      else if (act === 'undo') w.do({ on: 'command', key, command: { do: 'remove', id } });
-      else if (act === 'again') w.do({ on: 'command', key, command: { do: 'try_again', id } });
-      else if (act === 'remove') {
-        w.do({ on: 'ask' });
-        w.do({ on: 'answer' });
-        if (yes) w.do({ on: 'command', key, command: { do: 'remove', id } });
-      }
+      else if (act === 'undo') send({ do: 'remove', id });
+      else if (act === 'again') send({ do: 'try_again', id });
+      else if (act === 'newest') send({ do: 'show_newest', id });
+      else if (act === 'confirm') send({ do: 'confirm', id, choice: null });
+      else if (act === 'phone') send({ do: 'phone_result', id, texts: {}, titles: [] }, `phone:${id}`);
+      else if (act === 'stop') send({ do: 'stop', id, request_id: '' });
+      else if (act === 'remove') w.ask({ row: id });
     })),
-    n.map((i) => step(`type in row ${i}`, (w) => w.flow.rows.length > 0, (w) => w.do({ on: 'type', id: pick(w.flow.rows, i) }))),
-    n.map((i) => step(`confirm ${i}`, (w) => w.flow.rows.length > 0, (w) => w.do({ on: 'command', key: pick(w.flow.rows, i), command: { do: 'confirm', id: pick(w.flow.rows, i), choice: null } }))),
+    fc.boolean().map((yes) => step(`answer ${yes}`, (w) => w.questions.length > 0, (w) => w.answer(yes))),
     fc.tuple(n, fc.boolean()).map(([i, drop]) => step(`unsaved ${i} ${drop}`, (w) => w.flow.locals.size > 0, (w) => {
       const id = pick([...w.flow.locals.keys()], i);
       const acts = rules.rowActs(ROW, { reader: w.flow.reader, since: 0, local: w.flow.locals.get(id)?.state });
-      if (drop && acts.includes('drop-local')) {
-        w.gone.add(id.replace('back:', ''));
-        w.do({ on: 'drop', id });
-      } else if (!drop && acts.includes('send-local')) w.do({ on: 'again', id });
+      if (drop && acts.includes('drop-local')) w.ask({ local: id });
+      else if (!drop && acts.includes('send-local')) w.do({ on: 'again', id });
     })),
     // A second screen of the same companion adds or removes a row.
     fc.tuple(n, fc.boolean()).map(([i, adds]) => step(`other screen ${i} ${adds}`, always, (w) => {
-      if (adds) w.rows.set(`o${++w.ids}`, { hold: 0, back: 0, reading: false, photos: ['x'] });
+      if (adds) w.rows.set(`o${++w.ids}`, stored({ state: i % 2 ? 'ready' : 'failed' }));
       else if (w.rows.size) w.rows.delete(pick([...w.rows.keys()], i));
       w.update();
     })),
@@ -387,15 +465,18 @@ describe('a scan', () => {
     })),
     // The user leaves and comes back. The screen asks if something would be lost.
     fc.boolean().map((yes) => step(`leave ${yes}`, always, (w) => {
-      if (rules.lostIfLeft(w.flow) && !yes) return;
+      if ((w.open.size || w.taking) && !yes) return;
       for (const { command } of w.flow.locals.values()) w.gone.add(command.do === 'add_photo' ? command.photo_id : command.id);
       expect(rules.step(w.flow, { on: 'close' }).flow.locals.size).toBe(0);
       const closed = rules.step(w.flow, { on: 'close' }).flow;
       expect(rules.mustPause(closed)).toBe(true);
       expect(rules.step(closed, { on: 'show', view: 'camera' })).toEqual({ flow: closed, send: [] });
-      w.taking = false;
+      w.taking = null;
       while (w.onTheWay.length) w.save(w.onTheWay.pop() as rules.Order);
       w.waits.clear();
+      w.open.clear();
+      [w.questions, w.field, w.view, w.held] = [[], null, 'camera', false];
+      w.seen = { at: w.now, rows: new Map(w.rows) };
       w.flow = rules.newFlow(w.reader, [...w.rows.keys()], w.auto, 'spine');
       w.check();
     })),
@@ -447,6 +528,37 @@ describe('a scan', () => {
     expect(go(off.flow, { on: 'update', reader: AI, rows: [], auto: true }).flow.auto).toBe(false);
     expect(go(off.flow, { on: 'sent', order: off.send[0], ok: false }).flow.auto).toBe(true);
     expect(go(off.flow, { on: 'sent', order: off.send[0], ok: true }, { on: 'update', reader: AI, rows: [], auto: false }).flow.auto).toBe(false);
+  });
+  it('believes the companion if the answer to the switch was lost', () => {
+    const off = go(open, { on: 'auto', to: false });
+    const end = (ok: boolean): rules.ScanEvent => ({ on: 'sent', order: off.send[0], ok });
+    const says = (auto: boolean): rules.ScanEvent => ({ on: 'update', reader: AI, rows: [], auto });
+    expect(go(off.flow, says(false), end(false)).flow.auto).toBe(false);
+    // The next change fails, so the last one that was saved counts.
+    const on = go(off.flow, end(true), { on: 'auto', to: true });
+    expect(go(on.flow, { on: 'sent', order: on.send[0], ok: false }).flow.auto).toBe(false);
+  });
+  it('frees the row if the user drops its back', () => {
+    const phone: rules.ScanEvent = { on: 'update', reader: PHONE, rows: ['a', 'b'], auto: true };
+    const first = go(open, { on: 'back', id: 'a' }, { on: 'take' }, phone, PHOTO);
+    const off = [{ command: { do: 'wait_for_back', id: 'a', on: false }, key: '' }];
+    const drop: rules.ScanEvent = { on: 'drop', id: 'back:p' };
+    expect(go(first.flow, drop).send).toEqual(off);
+    // Another photo of this back comes.
+    expect(go(first.flow, { on: 'back', id: 'a' }, drop).send).toEqual([]);
+    expect(go(first.flow, { on: 'back', id: 'a' }, { on: 'take' }, { on: 'show', view: 'summary' }, drop).send).toEqual([]);
+    expect(go(first.flow, { ...phone, rows: ['b'] }, drop).send).toEqual([]);
+    // A second photo of this back is still on the page.
+    const two = go(first.flow, { on: 'back', id: 'a' }, { on: 'take' }, { ...PHOTO, id: 'q' });
+    expect(two.flow.locals.size).toBe(2);
+    expect(go(two.flow, drop).send).toEqual([]);
+    // The photo goes again, so the camera does not ask for the back.
+    const again = go(first.flow, { on: 'back', id: 'a' }, { on: 'again', id: 'back:p' });
+    expect([again.flow.aim.back, again.send.map((o) => o.command.do)]).toEqual([null, ['add_photo']]);
+  });
+  it('waits until each question has its answer', () => {
+    const two = go(open, { on: 'ask' }, { on: 'ask' }, { on: 'answer' }).flow;
+    expect([rules.mustPause(two), rules.mustPause(go(two, { on: 'answer' }).flow)]).toEqual([true, false]);
   });
   it('closes the field of a row only if its title is saved', () => {
     const typed = go(open, { on: 'type', id: 'a' }, { on: 'title', id: 'a', title: 'X', newId: '' });

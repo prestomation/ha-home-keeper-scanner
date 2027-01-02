@@ -41,6 +41,7 @@ of a new or a scanned item is open, while the page does not show it, or after `p
 in 1 request. If the request is already open, the photo is kept, and the answer has a note and
 "Read with AI". Only "Cancel" drops a photo that the camera takes now. After "Done" or the back of
 another row, it still goes to its own row. If that row is gone, the screen says it.
+If the user removes an unsaved photo of a back, its row stops the wait.
 
 **A lost text reader.** iOS can end the worker and not tell the page. A reading with no answer in 20
 seconds counts as lost. The reader starts again 1 time by itself, and then with a button. Photos
