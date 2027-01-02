@@ -11,6 +11,7 @@
 ### Changed
 
 - **Scan that you left.** A companion can keep the scan screen while you are on another page, so a photo that is not saved stays.
+- **Names of settings.** Each setting and switch has a name that says what it is, such as "Scan method" and "Automatic pictures".
 
 ### Fixed
 

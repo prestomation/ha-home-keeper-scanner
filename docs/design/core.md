@@ -18,7 +18,7 @@ The rules of a scan, with no camera, no Home Assistant and no clock.
 
 ## Design
 
-**Choose the reader.** `readers.choose` takes the setting "Scan with", the AI entity that the home
+**Choose the reader.** `readers.choose` takes the setting "Scan method", the AI entity that the home
 prefers in Home Assistant, and the entity that an admin picked. Automatic uses the preferred
 entity if it can be used now. With the setting AI and no entity that can be used, the result has a
 `problem` for the screen. A setting that is not known is On this phone, which sends nothing.
