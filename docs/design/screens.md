@@ -17,9 +17,14 @@ The screens that the user sees during a scan. They are the same in each companio
 new values of an item. `ScanSettings` has the settings for an admin. Each one is a class with an
 `element`, so a companion needs no framework. `index.ts` has all that a companion uses.
 
-**Rules.** `rules.ts` has what the screen does next, with no page and no timer: the scans that are not
-saved, the back, the text reader, and when the camera can take a picture. `ScanScreen` only shows it.
-The model tests in `rules.test.ts` check each order of events. A new rule goes there.
+**Compare.** The kind and its label are selected together, because only an item of the kind "other"
+has a label.
+
+**Rules.** `rules.ts` has what the screen does next, with no page and no timer. `step` takes the
+state (`Flow`) and an event, and gives the new state, the commands to send and what to tell.
+`rowActs` gives the buttons of a row. `ScanScreen` only shows it. The model test in
+`rules.test.ts` plays random taps with a slow connection, a locked phone, a second screen and a
+new reader. After each step, no photo is lost with no answer of the user. A new rule goes there.
 
 **Data.** A companion gives a `ScanState` and gets a `ScanCommand` for each tap. `view.py` makes the
 rows and the reader with the same names as `types.ts`. The screen changes nothing in the library.
@@ -30,11 +35,13 @@ row then has `hold`, and the runner does not send it before this time, which is 
 button needs no second reading and has no hold. A tap just after an automatic picture of the same
 item makes no second one. A person can turn the automatic picture off, and the companion keeps this
 for each person. The camera takes nothing by itself while the summary, a question or a title field
-is open, while the page does not show it, or after `pause(true)`.
+of a new or a scanned item is open, while the page does not show it, or after `pause(true)`.
 
 **The back.** While the user takes the back, the row waits for 60 seconds at most, so both photos go
 in 1 request. If the request is already open, the photo is kept, and the answer has a note and
-"Read with AI".
+"Read with AI". Only "Cancel" drops a photo that the camera takes now. After "Done" or the back of
+another row, it still goes to its own row. If that row is gone, the screen says it.
+If the user removes an unsaved photo of a back, its row stops the wait.
 
 **A lost text reader.** iOS can end the worker and not tell the page. A reading with no answer in 20
 seconds counts as lost. The reader starts again 1 time by itself, and then with a button. Photos
@@ -57,11 +64,14 @@ because a title on a cover is data.
 - Put `scanStyles` in the page or in the shadow root 1 time, and give the parent of the screen the
   class `PAGE_CLASS`.
 - Call `open` 1 time and `close` when the user leaves the page. `close` stops the camera.
+- Before `close`, look at `unsaved`, also when the user leaves by the sidebar. It is the number of
+  scans that are only on this page, and `close` loses them. If it is not 0, ask the user, or keep
+  the screen and put its `element` back later.
 - Call `pause(true)` before something comes in front of the screen, and `pause(false)` after it.
 - For `add`, make the row with the id of the command. The same id again is the same scan. Put the
   titles of the phone in a first reading, so the row has a result if the AI fails. The row then
-  also has "Read with AI" for a second try. If `auto` is
-  true and the reader is an AI, set `hold` to now plus `HOLD_SECONDS`.
+  also has "Read with AI" for a second try. If `auto` is true and the reader is an AI, set `hold`
+  to now plus `HOLD_SECONDS`.
 - Store each photo with `POST /api/<domain>/scan_photos/<id>.jpg?side=<side>` of `files.py` before
   the command. The id is `id` for `add` and `photo_id` for `add_photo`, so the same photo counts 1
   time.

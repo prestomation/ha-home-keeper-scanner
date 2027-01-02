@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { LANGUAGE_TAGS, languageTag, loadTexts } from '../src/screen/text';
 
 type Table = Record<string, string>;
 const DIR = 'web/src/screen/lang/';
@@ -31,10 +32,18 @@ describe.each(readdirSync(DIR).filter((f) => f !== 'en.json'))('%s', (file) => {
     expect(same.length).toBeLessThan(Object.keys(en).length / 5);
   });
 });
+it('each file is a language that loads', async () => {
+  const files = readdirSync(DIR).map((f) => f.replace('.json', ''));
+  for (const tag of files) {
+    expect(languageTag(tag)).toBe(tag);
+    expect((await loadTexts(tag))('action.done'), tag).toBe(read(`${tag}.json`)['action.done']);
+  }
+  expect([...LANGUAGE_TAGS].sort()).toEqual(files.sort());
+});
 it('has no text that nothing uses', () => {
   const code = readdirSync('web/src/screen').filter((f) => f.endsWith('.ts')).map((f) => readFileSync(`web/src/screen/${f}`, 'utf8')).join('\n');
   // These parts of a key come from data: a state, a field, a note, a companion.
   const made = /^(row\.(ready|failed|waiting|reading|saving|not_sure)|(field|note|camera|settings\.scan_with)\.\w+)$/;
   const unused = Object.keys(en).filter((k) => !made.test(k) && !code.includes(`'${k.replace(PLURAL, '')}'`));
-  expect(unused.filter((k) => !code.includes(`act('${k.replace('action.', '')}'`) && !code.includes(`'${k.replace('action.', '')}', '`))).toEqual([]);
+  expect(unused.filter((k) => !code.includes(`'${k.replace('action.', '')}', '`))).toEqual([]);
 });

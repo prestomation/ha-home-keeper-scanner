@@ -10,8 +10,8 @@ const readings = fc.array(fc.record<Reading>({ text: fc.string({ maxLength: 9 })
 const area = (b: Box): number => b.w * b.h;
 
 describe('largestFirst', () => {
-  it('keeps each line 1 time, the largest first', () => {
-    fc.assert(fc.property(boxes, (all) => {
+  it('keeps each line 1 time, the largest first', async () => {
+    await fc.assert(fc.property(boxes, (all) => {
       const before = [...all];
       const got = largestFirst(all);
       expect(all).toEqual(before);
@@ -23,8 +23,8 @@ describe('largestFirst', () => {
 });
 
 describe('toTry', () => {
-  it('takes the first 3 lines that stand', () => {
-    fc.assert(fc.property(boxes, (all) => {
+  it('takes the first 3 lines that stand', async () => {
+    await fc.assert(fc.property(boxes, (all) => {
       const got = toTry(all);
       const standing = all.filter((b) => b.h > 1.5 * b.w);
       expect(got).toEqual(standing.slice(0, 3));
@@ -41,12 +41,12 @@ describe('direction', () => {
     // The sum counts, and not 1 good line.
     expect(direction([read('HEAT'), read('X')], [read('ABC'), read('ABC')])).toBe(-90);
   });
-  it('is down with no text or with the same text', () => {
-    fc.assert(fc.property(readings, (same) => void expect(direction(same, same)).toBe(90)));
+  it('is down with no text or with the same text', async () => {
+    await fc.assert(fc.property(readings, (same) => void expect(direction(same, same)).toBe(90)));
     expect(direction([], [])).toBe(90);
   });
-  it('is the other one if the 2 readings change places', () => {
-    fc.assert(fc.property(readings, readings, (a, b) => {
+  it('is the other one if the 2 readings change places', async () => {
+    await fc.assert(fc.property(readings, readings, (a, b) => {
       const sum = (all: Reading[]): number => all.reduce((n, r) => n + r.conf * r.text.length, 0);
       fc.pre(sum(a) !== sum(b));
       expect(direction(a, b)).toBe(-direction(b, a));
