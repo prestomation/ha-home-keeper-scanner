@@ -20,7 +20,9 @@ again if its track ended or its picture is frozen. The camera needs HTTPS.
 **Text reader.** `start-ocr.ts` makes a worker, so the camera picture does not stop. The worker
 runs PP-OCRv6 tiny with ONNX Runtime, in 1 thread, because Home Assistant does not isolate its
 pages. The first scan downloads about 9 MB. After an error of the worker, each question gets the
-error at once, and the scan screen makes a new reader.
+error at once, and the scan screen makes a new reader. `lines.ts` has the rules for the order of the
+lines and for the direction of a spine. `ocr.ts` only draws and runs the models, so the browser
+test checks it.
 
 **Files.** `rollup-plugin.mjs` puts the files in the bundle of the companion, each with a hash in
 its name and a `.gz` copy. `assets.json` has the SHA-256 of each file, and a different file stops
@@ -40,7 +42,15 @@ scanner needs no newer Home Assistant than its companion.
 crash never sends a row 2 times. If that save fails, the row gets the note `scan_not_saved`, its
 request does not go to the AI, and the next change of the queue tries again. 1 save runs at a
 time, and a stop does not cut it. A stop by the user cancels the call. `close` saves an answer that
-is already there.
+is already there. While Home Assistant stops, its `Store` writes only at the end, so the runner then
+logs a save that did not work only for debug.
+
+**On this phone.** A companion saves this setting inside `Runner.phone_only`. From the tap, no row
+goes out, also one that waits for its first save: it gets the note `scan_phone_only`. The runner
+asks `may_send` after the save. If `read` waits for something else, such as a file, it asks again.
+
+**Tests.** `test_runner_model.py` runs the real runner with random taps, a slow disk, a slow AI and
+restarts. `camera-model.test.ts` does the same with the camera.
 
 **Save.** The `Store` of Home Assistant only logs a full disk. `checked_store.py` has a `Store` that
 raises, so the runner knows. The companion must use it for the queue.
@@ -48,8 +58,8 @@ raises, so the runner knows. The companion must use it for the queue.
 **Photo files.** `files.py` keeps the photos in a folder of the companion in `.storage`, and has the
 HTTP view for them. Both directions need a login, and only an admin can store a photo. The companion
 decides who can see one. A photo that is too large, or that has metadata, is written again. The name
-comes from the browser, so the same photo sent 2 times is 1 file. `async_sweep` deletes a file that
-nothing names after 1 day.
+comes from the browser, so the same photo sent 2 times is 1 file. `jpeg.py` has the check, with no
+Home Assistant. `async_sweep` deletes a file that nothing names after 1 day.
 
 ## Limits
 

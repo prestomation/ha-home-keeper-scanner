@@ -41,10 +41,12 @@ from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import Unauthorized
 
 from .extract import Form, ScanError, clean, instructions, structure
+from .photos import SIZES
 from .readers import AI, SUPPORT_ATTACHMENTS, AiEntity, Choice, Reader, choose
 
 _LOGGER = logging.getLogger(__name__)
-MAX_PICTURES = 3
+#: 1 picture of each side of an item.
+MAX_PICTURES = len(SIZES)
 _MIME = "image/jpeg"
 
 

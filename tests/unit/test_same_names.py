@@ -7,7 +7,7 @@ import json
 import re
 from pathlib import Path
 
-from scanner_kit import extract, view
+from scanner_kit import extract, photos, view
 from scanner_kit import queue as q
 from scanner_kit.readers import ON_PHONE, Choice
 
@@ -72,3 +72,11 @@ def test_the_test_page_waits_as_long_as_the_queue() -> None:
     page = (ROOT / "web/demo/companion.ts").read_text()
     found = dict(re.findall(r"const (HOLD|BACK)_SECONDS = (\d+);", page))
     assert found == {"HOLD": str(q.HOLD_SECONDS), "BACK": str(q.BACK_SECONDS)}
+
+
+def test_the_sides_and_the_sizes_of_the_photos_are_the_same() -> None:
+    eye = (SCREEN / "eye.ts").read_text()
+    (sizes,) = re.findall(r"const SIZE: Record<Side, number> = {(.*?)}", eye)
+    found = {name: int(n) for name, n in re.findall(r"(\w+): (\d+)", sizes)}
+    assert found == {side: size.pixels for side, size in photos.SIZES.items()}
+    assert set(found) == set(extract.SIDES)

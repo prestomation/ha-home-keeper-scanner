@@ -26,13 +26,15 @@ do_not_mutate = [
 ]
 also_copy = ["tests"]
 pytest_add_cli_args_test_selection = ["tests/unit"]
-# The model test runs 10,000 steps, which is too slow for each mutant. Without it, the
+# The model tests run 10,000 steps and more, which is too slow for each mutant. Without them, the
 # score shows what the exact tests find. The other files do not test the core itself.
 pytest_add_cli_args = [
     "--ignore=tests/unit/test_queue_model.py",
+    "--ignore=tests/unit/test_runner_model.py",
     "--ignore=tests/unit/test_pure.py",
     "--ignore=tests/unit/test_kit.py",
     "--ignore=tests/unit/test_notes.py",
     "--ignore=tests/unit/test_mutation_gate.py",
     "--ignore=tests/unit/test_same_names.py",
+    "--ignore=tests/unit/test_release.py",
 ]

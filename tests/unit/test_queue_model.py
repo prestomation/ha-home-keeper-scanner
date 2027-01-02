@@ -51,6 +51,8 @@ class Scans(RuleBasedStateMachine):
         self.items: dict[str, str] = {}
         self.added: list[str] = []
         self.private = False
+        self.typed: set[str] = set()
+        """The rows that must show the title that the user typed."""
 
     def new(self, prefix: str) -> str:
         self.count += 1
@@ -119,6 +121,7 @@ class Scans(RuleBasedStateMachine):
         assert row is not None
         assert row.reading is not None
         assert (row.state, row.reading.fields["title"]) == (q.READY, "Typed")
+        self.typed.add(row_id)
 
     @rule(row_id=rows, pick=st.integers(0, 3))
     def look(self, row_id: str, pick: int) -> None:
@@ -127,6 +130,8 @@ class Scans(RuleBasedStateMachine):
             return
         index = pick % len(row.readings)
         self.queue = q.show(self.queue, row_id, index, self.now)
+        # The user chose another reading.
+        self.typed.discard(row_id)
         after = self.row(row_id)
         assert after is not None
         assert after.reading == row.readings[index]
@@ -134,7 +139,7 @@ class Scans(RuleBasedStateMachine):
     @rule(row_id=rows, reader=readers)
     def try_again(self, row_id: str, reader: Reader) -> None:
         try:
-            self.queue = q.send_again(self.queue, row_id, reader, self.now)
+            self.queue = q.send_again(self.queue, row_id, reader, self.now, "u")
         except q.QueueError:
             return
         self.private = False
@@ -147,7 +152,9 @@ class Scans(RuleBasedStateMachine):
             return
         photo = q.Photo(file="b.jpg", side="back")
         try:
-            self.queue = q.add_photo(self.queue, row_id, photo, "", reader, self.now)
+            self.queue = q.add_photo(
+                self.queue, row_id, photo, "", reader, self.now, "u"
+            )
         except q.QueueError:
             assert row.state == q.DONE
             return
@@ -337,6 +344,12 @@ class Scans(RuleBasedStateMachine):
                 r.fields.get("creator") for r in row.readings if r.by == q.BY_AI
             )
             assert [a for a in found if a in answers] == answers
+
+    @invariant()
+    def a_typed_title_stays(self) -> None:
+        for row in getattr(self, "queue", q.Queue()).rows:
+            if row.id in self.typed and row.reading is not None:
+                assert row.reading.fields["title"] == "Typed"
 
     @invariant()
     def the_ai_has_no_more_than_the_limit(self) -> None:

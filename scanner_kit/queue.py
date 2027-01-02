@@ -189,14 +189,57 @@ def add(queue: Queue, row: Row) -> Queue:
     return replace(queue, rows=(*queue.rows, clean))
 
 
+def scan(
+    queue: Queue,
+    row: Row,
+    *,
+    text: str,
+    fields: Mapping[str, Any] | None,
+    title: str,
+    auto: bool,
+    now: float,
+) -> Queue:
+    """A new scan: 1 photo, or only a title that the user typed.
+
+    ``row`` has the id, the photo, the target and the reader. ``text`` is the text that
+    the phone read, and ``fields`` is its reading, from ``extract.from_phone``. The
+    browser can send the same scan again, so the same id changes nothing.
+    """
+    if any(old.id == row.id for old in queue.rows):
+        return queue
+    if text and row.photos:
+        row = replace(row, texts={row.photos[0].side: text})
+    if not row.reader.is_ai or not _can_send(row, row.reader):
+        # Also an AI that takes only text, if there is none.
+        row = replace(row, reader=ON_PHONE)
+    if fields:
+        row = replace(row, readings=(Reading(by=BY_PHONE, at=now, fields=fields),))
+    if auto and row.reader.is_ai:
+        row = replace(row, hold=now + HOLD_SECONDS)
+    queue = add(queue, row)
+    if title:
+        return type_title(queue, row.id, title, now)
+    if not row.reader.is_ai and not fields:
+        # This gives the scan the note that no title was found.
+        return read_on_phone(queue, row.id, {}, None, now)
+    return queue
+
+
 def add_photo(
-    queue: Queue, row_id: str, photo: Photo, text: str, reader: Reader, now: float
+    queue: Queue,
+    row_id: str,
+    photo: Photo,
+    text: str,
+    reader: Reader,
+    now: float,
+    user_id: str,
 ) -> Queue:
     """The user took 1 more photo of the item, such as the back.
 
     A row that waits goes to ``reader`` now with all its photos, and to no AI if that is
     the phone. A row that has a result goes to the AI again, because the user asked for
-    it with this photo.
+    it with this photo. An AI that takes only text gets nothing if the phone found no
+    text, and the photo stays.
 
     A row with an open request keeps the photo and does not ask again, but its answer
     then gets the note ``scan_new_photo``. The same photo counts 1 time.
@@ -211,15 +254,22 @@ def add_photo(
     request = row.request
     if request is not None and request.reader.pictures:
         request = replace(request, missed=True)
-    row = replace(row, photos=photos, texts=texts, changed=now, hold=0, request=request)
+    row = replace(
+        row,
+        photos=photos,
+        texts=texts,
+        changed=now,
+        hold=0,
+        request=request,
+        user_id=user_id,
+    )
+    send = reader.is_ai and _can_send(row, reader)
     if row.state == WAITING:
-        send = reader.is_ai and _can_send(row, reader)
-        row = replace(row, reader=reader) if send else _settle(row, "")
-        return _put(queue, row)
+        return _put(queue, replace(row, reader=reader) if send else _settle(row, ""))
     queue = _put(queue, row)
-    if row.request is not None or not reader.is_ai:
+    if row.request is not None or not send:
         return queue
-    return send_again(queue, row_id, reader, now)
+    return send_again(queue, row_id, reader, now, user_id)
 
 
 def wait_for_back(queue: Queue, row_id: str, on: bool, now: float) -> Queue:
@@ -261,12 +311,18 @@ def read_again(queue: Queue, row: Row) -> tuple[Queue, str]:
         queue = _put(queue, fresh)
         if not row.reader.is_ai:
             return queue, old.id
-        return send_again(queue, old.id, row.reader, row.changed), old.id
+        again = send_again(queue, old.id, row.reader, row.changed, row.user_id)
+        return again, old.id
     return add(queue, row), row.id
 
 
-def send_again(queue: Queue, row_id: str, reader: Reader, now: float) -> Queue:
-    """The user tapped "Try again" or "Read with AI"."""
+def send_again(
+    queue: Queue, row_id: str, reader: Reader, now: float, user_id: str
+) -> Queue:
+    """The user tapped "Try again" or "Read with AI".
+
+    ``user_id`` is the user who tapped, because that user must be allowed to use the AI.
+    """
     row = find(queue, row_id)
     if row.state not in (READY, FAILED):
         raise QueueError("scan_busy")
@@ -274,7 +330,12 @@ def send_again(queue: Queue, row_id: str, reader: Reader, now: float) -> Queue:
         return _put(queue, replace(row, state=READING, changed=now, note=""))
     if not reader.is_ai or not _can_send(row, reader):
         raise QueueError("scan_nothing_to_send")
-    return _put(queue, replace(row, state=WAITING, reader=reader, changed=now, note=""))
+    return _put(
+        queue,
+        replace(
+            row, state=WAITING, reader=reader, changed=now, note="", user_id=user_id
+        ),
+    )
 
 
 def read_on_phone(
@@ -299,7 +360,7 @@ def read_on_phone(
         if row.state == FAILED and not row.note:
             row = replace(row, note="scan_no_title")
         return _put(queue, row)
-    reading = Reading(by=BY_PHONE, at=now, fields=dict(fields))
+    reading = Reading(by=BY_PHONE, at=now, fields=_with_typed(row, fields))
     readings = (*row.readings, reading)
     note = row.note if row.state == FAILED else ""
     return _put(
@@ -308,6 +369,15 @@ def read_on_phone(
             row, readings=readings, shown=len(readings) - 1, state=READY, note=note
         ),
     )
+
+
+def _with_typed(row: Row, fields: Mapping[str, Any]) -> dict[str, Any]:
+    """The fields of a new reading, with the title that the user typed before it."""
+    mine = row.reading.fields if row.reading else {}
+    if not mine.get("typed"):
+        return dict(fields)
+    others = {k: v for k, v in fields.items() if k != "titles"}
+    return others | {k: mine[k] for k in ("title", "certainty", "typed")}
 
 
 def type_title(queue: Queue, row_id: str, title: str, now: float) -> Queue:
@@ -461,14 +531,10 @@ def answer(
         return _without(queue, request_id)
     row, request = found
     reader = request.reader
-    mine = row.reading.fields if row.reading else {}
-    if mine.get("typed"):
-        # The user typed the title, so the answer only adds the other fields.
-        fields = {**fields, **{k: mine[k] for k in ("title", "certainty", "typed")}}
     reading = Reading(
         by=BY_AI,
         at=now,
-        fields=dict(fields),
+        fields=_with_typed(row, fields),
         entity_id=reader.entity_id,
         name=reader.name,
     )
