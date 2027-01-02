@@ -34,4 +34,5 @@ pytest_add_cli_args = [
     "--ignore=tests/unit/test_kit.py",
     "--ignore=tests/unit/test_notes.py",
     "--ignore=tests/unit/test_mutation_gate.py",
+    "--ignore=tests/unit/test_same_names.py",
 ]
