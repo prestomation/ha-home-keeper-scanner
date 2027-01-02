@@ -190,12 +190,19 @@ def add(queue: Queue, row: Row) -> Queue:
 
 
 def add_photo(
-    queue: Queue, row_id: str, photo: Photo, text: str, reader: Reader, now: float
+    queue: Queue,
+    row_id: str,
+    photo: Photo,
+    text: str,
+    reader: Reader,
+    now: float,
+    user_id: str,
 ) -> Queue:
     """The user took 1 more photo of the item, such as the back.
 
     A row that waits goes to the AI now with all its photos. A row that has a result
-    goes to the AI again, because the user asked for it with this photo.
+    goes to the AI again, because the user asked for it with this photo. An AI that
+    takes only text gets nothing if the phone found no text, and the photo stays.
 
     A row with an open request keeps the photo and does not ask again, but its answer
     then gets the note ``scan_new_photo``. The same photo counts 1 time.
@@ -210,11 +217,21 @@ def add_photo(
     request = row.request
     if request is not None and request.reader.pictures:
         request = replace(request, missed=True)
-    row = replace(row, photos=photos, texts=texts, changed=now, hold=0, request=request)
+    row = replace(
+        row,
+        photos=photos,
+        texts=texts,
+        changed=now,
+        hold=0,
+        request=request,
+        user_id=user_id,
+    )
     queue = _put(queue, row)
-    if row.state == WAITING or row.request is not None or not reader.is_ai:
+    if row.state == WAITING or row.request is not None:
         return queue
-    return send_again(queue, row_id, reader, now)
+    if not reader.is_ai or not _can_send(row, reader):
+        return queue
+    return send_again(queue, row_id, reader, now, user_id)
 
 
 def wait_for_back(queue: Queue, row_id: str, on: bool, now: float) -> Queue:
@@ -256,12 +273,18 @@ def read_again(queue: Queue, row: Row) -> tuple[Queue, str]:
         queue = _put(queue, fresh)
         if not row.reader.is_ai:
             return queue, old.id
-        return send_again(queue, old.id, row.reader, row.changed), old.id
+        again = send_again(queue, old.id, row.reader, row.changed, row.user_id)
+        return again, old.id
     return add(queue, row), row.id
 
 
-def send_again(queue: Queue, row_id: str, reader: Reader, now: float) -> Queue:
-    """The user tapped "Try again" or "Read with AI"."""
+def send_again(
+    queue: Queue, row_id: str, reader: Reader, now: float, user_id: str
+) -> Queue:
+    """The user tapped "Try again" or "Read with AI".
+
+    ``user_id`` is the user who tapped, because that user must be allowed to use the AI.
+    """
     row = find(queue, row_id)
     if row.state not in (READY, FAILED):
         raise QueueError("scan_busy")
@@ -269,7 +292,12 @@ def send_again(queue: Queue, row_id: str, reader: Reader, now: float) -> Queue:
         return _put(queue, replace(row, state=READING, changed=now, note=""))
     if not reader.is_ai or not _can_send(row, reader):
         raise QueueError("scan_nothing_to_send")
-    return _put(queue, replace(row, state=WAITING, reader=reader, changed=now, note=""))
+    return _put(
+        queue,
+        replace(
+            row, state=WAITING, reader=reader, changed=now, note="", user_id=user_id
+        ),
+    )
 
 
 def read_on_phone(

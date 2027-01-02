@@ -18,6 +18,7 @@ from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.setup import async_setup_component
 
 from scanner_kit.ai import (
+    MAX_PICTURES,
     ScanPictures,
     accepts,
     async_read,
@@ -26,6 +27,7 @@ from scanner_kit.ai import (
     reader_now,
 )
 from scanner_kit.extract import Form, Kind, ScanError
+from scanner_kit.photos import SIZES
 from scanner_kit.readers import AUTOMATIC, ON_PHONE, PHONE, Reader
 
 try:
@@ -201,7 +203,9 @@ async def test_nothing_goes_to_the_ai(
     gone = Reader("ai_task.gone", "Gone", False)
     await refused("ai_gone", hass, source, reader=gone)
     await refused("scan_no_text", hass, source, texts={"cover": " \n"})
-    many = {"reader": PICTURES, "pictures": [Path("a")] * 4}
+    # 1 picture of each side is not too many.
+    assert len(SIZES) <= MAX_PICTURES
+    many = {"reader": PICTURES, "pictures": [Path("a")] * (MAX_PICTURES + 1)}
     await refused("scan_too_many_pictures", hass, source, **many)
     fake._attr_supported_features = Feature.GENERATE_DATA
     fake.async_write_ha_state()

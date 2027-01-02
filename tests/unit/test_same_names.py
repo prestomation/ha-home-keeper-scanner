@@ -7,7 +7,7 @@ import json
 import re
 from pathlib import Path
 
-from scanner_kit import extract, view
+from scanner_kit import extract, photos, view
 from scanner_kit import queue as q
 from scanner_kit.readers import ON_PHONE, Choice
 
@@ -66,3 +66,11 @@ def test_the_screen_gets_the_fields_that_it_reads() -> None:
 def test_a_typed_title_has_the_same_limit() -> None:
     (limit,) = re.findall(r'maxlength="(\d+)"', (SCREEN / "rows.ts").read_text())
     assert int(limit) == extract.MAX_TITLE
+
+
+def test_the_sides_and_the_sizes_of_the_photos_are_the_same() -> None:
+    eye = (SCREEN / "eye.ts").read_text()
+    (sizes,) = re.findall(r"const SIZE: Record<Side, number> = {(.*?)}", eye)
+    found = {name: int(n) for name, n in re.findall(r"(\w+): (\d+)", sizes)}
+    assert found == {side: size.pixels for side, size in photos.SIZES.items()}
+    assert set(found) == set(extract.SIDES)

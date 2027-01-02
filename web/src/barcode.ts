@@ -1,12 +1,12 @@
 // The barcode detector: the native one, or zxing from a lazy chunk.
 
+import { FORMATS } from './barcode-formats';
+
 export interface BarcodeDetector {
   /** The name for the debug view. */
   kind: string;
   detect(video: HTMLVideoElement): Promise<string[]>;
 }
-
-const FORMATS = ['ean_13', 'ean_8', 'upc_a'];
 
 interface NativeDetector {
   detect(source: HTMLVideoElement): Promise<Array<{ rawValue: string }>>;
@@ -21,7 +21,7 @@ export async function createBarcodeDetector(): Promise<BarcodeDetector> {
   const Native = (globalThis as unknown as { BarcodeDetector?: NativeDetectorClass }).BarcodeDetector;
   if (Native) {
     try {
-      const supported = (await Native.getSupportedFormats?.()) ?? FORMATS;
+      const supported = (await Native.getSupportedFormats?.()) ?? [...FORMATS];
       const formats = FORMATS.filter((f) => supported.includes(f));
       if (formats.length) {
         const native = new Native({ formats });

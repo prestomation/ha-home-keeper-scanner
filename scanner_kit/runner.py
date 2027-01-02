@@ -30,6 +30,7 @@ class Runner:
         *,
         read: Callable[[q.Row], Awaitable[Mapping[str, Any]]],
         save: Callable[[q.Queue], Awaitable[None]],
+        may_send: Callable[[q.Row], bool],
         changed: Callable[[q.Queue], None],
         now: Callable[[], float],
         new_id: Callable[[], str],
@@ -37,11 +38,13 @@ class Runner:
     ) -> None:
         """Take a queue from the store. Its open requests ended with the restart.
 
+        ``may_send`` reads the setting. It is false if only the phone reads now.
         Call ``start`` to send the rows that wait.
         """
         self.queue = q.restart(queue, now())
         self._read = read
         self._save = save
+        self._allowed = may_send
         self._changed = changed
         self._now = now
         self._new_id = new_id
@@ -51,6 +54,8 @@ class Runner:
         self._lock = asyncio.Lock()
         self._saved: q.Queue | None = None
         self._timer: asyncio.TimerHandle | None = None
+        #: The calls that change the setting to On this phone now.
+        self._to_phone = 0
         self._closed = False
 
     async def start(self) -> None:
@@ -74,6 +79,27 @@ class Runner:
         if task := self._requests.pop(request_id, None):
             task.cancel()
         await self.put(q.fail(self.queue, request_id, "scan_stopped", self._now()))
+
+    def may_send(self, row: q.Row) -> bool:
+        """False if the user chose On this phone.
+
+        The runner asks this just before it calls ``read``. If ``read`` waits for
+        something before the row leaves the home, it must ask again after that.
+        """
+        return not self._to_phone and self._allowed(row)
+
+    async def phone_only(self, change: Callable[[], Awaitable[None]]) -> None:
+        """The user chose On this phone. ``change`` saves the setting.
+
+        From this tap, no row goes out, also while ``change`` runs. A request that the
+        AI already has goes on, and its answer is kept.
+        """
+        self._to_phone += 1
+        try:
+            await change()
+            await self.put(q.phone_only(self.queue, self._now()))
+        finally:
+            self._to_phone -= 1
 
     async def close(self) -> None:
         """Home Assistant stops. The store still has each open request.
@@ -161,6 +187,10 @@ class Runner:
             # The user deleted the row during the save, so its picture stays here.
             await self._end(request_id, "scan_stopped")
             return
+        if not self.may_send(row):
+            # The user chose On this phone during the save.
+            await self._end(request_id, "scan_phone_only")
+            return
         try:
             fields = await self._read(row)
         except ScanError as err:
@@ -194,4 +224,7 @@ class Runner:
             self._not_saved(err)
 
     def _not_saved(self, err: Exception) -> None:
-        _LOGGER.error("The scan queue is not saved: %s", err)
+        # While Home Assistant stops, its ``Store`` does not write at once. It writes
+        # the newest data at the end, and logs an error of that write itself.
+        level = logging.DEBUG if self._closed else logging.ERROR
+        _LOGGER.log(level, "The scan queue is not saved: %s", err)
