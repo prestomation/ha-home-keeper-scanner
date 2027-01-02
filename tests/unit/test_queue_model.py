@@ -120,7 +120,7 @@ class Scans(RuleBasedStateMachine):
     @rule(row_id=rows, reader=readers)
     def try_again(self, row_id: str, reader: Reader) -> None:
         try:
-            self.queue = q.send_again(self.queue, row_id, reader, self.now)
+            self.queue = q.send_again(self.queue, row_id, reader, self.now, "u")
         except q.QueueError:
             return
         self.private = False
@@ -133,7 +133,9 @@ class Scans(RuleBasedStateMachine):
             return
         photo = q.Photo(file="b.jpg", side="back")
         try:
-            self.queue = q.add_photo(self.queue, row_id, photo, "", reader, self.now)
+            self.queue = q.add_photo(
+                self.queue, row_id, photo, "", reader, self.now, "u"
+            )
         except q.QueueError:
             assert row.state == q.DONE
             return
