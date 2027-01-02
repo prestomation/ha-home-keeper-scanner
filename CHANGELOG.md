@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- **Stop after another result.** You can stop the AI on a scan that your phone read in the meantime. Before, the next scans waited for that AI.
 - **Back of a case.** A scan no longer waits 60 seconds for a second photo of the back that you cancelled.
 - **Old note.** "No title was found." goes away when a second reading finds a title.
 - **Size of small photos.** The settings no longer show 0 MB when there is a photo.

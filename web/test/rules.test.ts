@@ -189,6 +189,7 @@ describe('the buttons of a row', () => {
   const rows = fc.record({
     state: fc.constantFrom<ScanRow['state']>('waiting', 'reading', 'ready', 'failed'), hold: fc.constantFrom(0, 5), certainty: fc.constantFrom(0.4, 0.9), note: fc.constantFrom('', 'scan_ai_failed'),
     by: fc.constantFrom<ScanRow['by']>('', 'ai', 'phone'), item_id: fc.constantFrom(null, 'i'), later: fc.nat(1),
+    request_id: fc.constantFrom(null, 'q1'),
     photos: fc.constantFrom<ScanRow['photos']>([], ROW.photos, [...ROW.photos, { file: 'b.jpg', side: 'back' }]),
   }).map((r) => ({ ...ROW, ...r }));
   const facts = fc.record({ reader: fc.constantFrom(...READERS), since: fc.constantFrom(0, 4, 6), phoneBusy: fc.boolean(), local: fc.constantFrom(undefined, 'saving' as const, 'unsaved' as const, 'changed' as const) });
@@ -211,7 +212,7 @@ describe('the buttons of a row', () => {
       expect(acts.includes('remove')).toBe(!held);
       expect(acts.includes('confirm')).toBe(row.state === 'ready' && !row.item_id && !f.phoneBusy);
       expect(acts.includes('compare')).toBe(row.state === 'ready' && !!row.item_id && !f.phoneBusy);
-      expect(acts.includes('stop')).toBe(row.state === 'reading' && !f.phoneBusy);
+      expect(acts.includes('stop')).toBe(!f.phoneBusy && (row.state === 'reading' || (row.state !== 'waiting' && !!row.request_id)));
       expect(acts.includes('newest')).toBe(row.state === 'ready' && row.later > 0 && !f.phoneBusy);
       expect(acts.includes('type')).toBe(!f.phoneBusy && (row.state === 'failed' || (row.state === 'ready' && !row.item_id)));
       if (row.state === 'failed' && ai && !f.phoneBusy) expect(acts).toContain('again');

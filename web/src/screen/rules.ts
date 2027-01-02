@@ -160,12 +160,14 @@ export function rowActs(row: ScanRow, { reader, since, phoneBusy, local }: RowFa
   if (held) return [...back, 'undo'];
   if (row.state === 'waiting') return [...back, ...phone, 'remove'];
   if (row.state === 'reading') return [...phone, 'stop', 'remove'];
-  if (row.state === 'failed') return [...phone, ...back, 'type', ...on(ai, 'again'), 'remove'];
+  // The user took another result, but the AI still works, and the other scans wait for it.
+  const stop = on(row.request_id !== null, 'stop');
+  if (row.state === 'failed') return [...stop, ...phone, ...back, 'type', ...on(ai, 'again'), 'remove'];
   const newest = on(row.later > 0, 'newest');
-  if (row.item_id) return [...newest, 'compare', 'remove'];
+  if (row.item_id) return [...stop, ...newest, 'compare', 'remove'];
   // The phone has read it, or the AI gave an error. The user can ask the AI with a tap.
   const ask = on(ai && (!!row.note || row.by === 'phone'), 'again');
-  return [...newest, ...(row.certainty < SURE ? back : []), ...ask, 'type', 'confirm', 'remove'];
+  return [...stop, ...newest, ...(row.certainty < SURE ? back : []), ...ask, 'type', 'confirm', 'remove'];
 }
 
 // ── The scan: what the screen knows, and what comes next ──
