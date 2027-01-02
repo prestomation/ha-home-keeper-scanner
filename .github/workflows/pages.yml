@@ -4,7 +4,7 @@ name: Test page
 # see docs/design/test-page.md. Until then, this builds the page and does not publish it.
 on:
   push:
-    branches: [main, claude/demo-page]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -42,7 +42,7 @@ jobs:
 
   publish:
     needs: build
-    if: needs.build.outputs.on == 'true'
+    if: needs.build.outputs.on == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       pages: write

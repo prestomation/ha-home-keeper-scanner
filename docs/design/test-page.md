@@ -32,8 +32,8 @@ needs no Home Assistant. It shows 8 steps, keeps the results, and makes a report
 An owner of the repository does this 1 time:
 
 1. Open **Settings**, then **Pages**. At **Source**, choose **GitHub Actions**.
-2. To publish a branch before its merge, open **Settings**, **Environments**, **github-pages**. At
-   **Deployment branches and tags**, add the name of the branch.
+2. Open **Settings**, **Environments**, **github-pages**. At **Deployment branches and tags**, permit
+   only `main`. Only a push to `main` publishes the page.
 3. Open **Actions**, **Test page**, the newest run, and choose **Re-run all jobs**.
 
 The address is <https://prestomation.github.io/ha-home-keeper-scanner/>. Each person can open it.
