@@ -142,6 +142,10 @@ def test_the_phone_finds_no_title() -> None:
     got = q.find(q.read_on_phone(alone, "a", {}, None, 5), "a")
     assert (got.state, got.note) == (q.FAILED, "scan_no_title")
     assert got.texts == {"cover": "HEAT"}
+    # A second try finds one, so nothing says that there is no title.
+    again = q.read_on_phone(alone, "a", {}, None, 5)
+    got = q.find(q.read_on_phone(again, "a", {}, {"title": "P"}, 6), "a")
+    assert (got.state, got.note) == (q.READY, "")
     stopped = q.restart(sent(row()), 20)
     got = q.find(q.read_on_phone(stopped, "a", {}, None, 21), "a")
     assert got.note == "scan_stopped"

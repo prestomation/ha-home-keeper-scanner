@@ -7,16 +7,18 @@ import { Camera, camLogLines, type StartResult } from '../camera';
 import { canReadText } from '../ocr-client';
 import { visiblePart } from '../picture';
 import type { Side } from '../types';
-import { Eye, readPhotos, type Seen, type Shot, type TextReader } from './eye';
+import { Eye, type Seen, type Shot } from './eye';
 import { ICONS, button, choices, esc } from './html';
 import { RowList, focused, sameControl, type ListRow } from './list';
+import { readStored } from './phone';
 import { rowHtml, rowTitle, subText, titleForm, type RowView } from './rows';
 import * as rules from './rules';
+import { startReader, type StartReader } from './start';
 import { addedHtml, summaryFoot, summaryHead, summaryOf, type Filter } from './summary';
 import type { ScanCommand, ScanHost, ScanReader, ScanRow, ScanState } from './types';
 
 export interface ScanParts {
-  startReader(): Promise<TextReader>;
+  startReader: StartReader;
   canRead(): boolean;
   newId(): string;
 }
@@ -28,7 +30,7 @@ function newId(): string {
 }
 
 const PARTS: ScanParts = {
-  startReader: async () => (await import('../start-ocr')).startOcr(),
+  startReader,
   canRead: canReadText,
   newId,
 };
@@ -344,8 +346,7 @@ export class ScanScreen {
     this.render();
     try {
       await before;
-      const photos = await Promise.all(row.photos.map(async ({ file, side }) => ({ side, photo: await this.download(file) })));
-      const { texts, titles } = await readPhotos((image, options) => this.eye.read(image, options), photos);
+      const { texts, titles } = await readStored((image, options) => this.eye.read(image, options), (file) => this.host.photo(file), row.photos);
       // The next row can start, but this one has no buttons until its result is saved.
       done();
       await this.go({ on: 'command', key: `phone:${row.id}`, command: { do: 'phone_result', id: row.id, texts, titles } });
@@ -355,12 +356,6 @@ export class ScanScreen {
       done();
       this.phoneBusy.delete(row.id);
     }
-  }
-
-  private async download(file: string): Promise<Blob> {
-    const response = await fetch(await this.host.photo(file));
-    if (!response.ok) throw new Error(String(response.status));
-    return response.blob();
   }
 
   // ── What the user sees ──

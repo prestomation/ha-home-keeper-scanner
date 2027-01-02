@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.0b3
+
+### Added
+
+- **Title search.** A companion can look for the record of a title before you confirm the scan. The row says that it waits.
+- **Photos read on your phone.** Your phone can read the stored photos of an item again, with no camera and no AI.
+- **Ukrainian.** The scan screens have 17 languages.
+
+### Changed
+
+- **Scan that you left.** A companion can keep the scan screen while you are on another page, so a photo that is not saved stays.
+
+### Fixed
+
+- **Old note.** "No title was found." goes away when a second reading finds a title.
+- **Size of small photos.** The settings no longer show 0 MB when there is a photo.
+
 ## 0.1.0b2
 
 ### Added
